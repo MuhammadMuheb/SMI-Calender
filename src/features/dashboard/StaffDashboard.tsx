@@ -89,7 +89,7 @@ export default function StaffDashboard() {
 
   return (
     <div className="space-y-6">
-      <CheckInButton userId={user.id} userName={user.displayName} userJobRoles={jobRoleNamesFor(user.id)} userRole={user.role} />
+      <CheckInButton key={user.id} />
 
       <Button size="lg" className="h-11 w-full sm:w-auto" onClick={openRequestForm}>
         <Plus /><TranslatedText text="Request time off" /></Button>

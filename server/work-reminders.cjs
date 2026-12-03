@@ -14,7 +14,7 @@ async function runWorkReminders(db, now = new Date()) {
     const p = d.effectivePolicy(userPolicy, user.id);
     const local = d.localParts(now, current.timezone);
     const events = [];
-    const hasCheck = checks.some(c => c.userId === user.id && (c.workType || (c.isWfh ? 'wfh' : 'on_site')) === current.mode
+    const hasCheck = checks.some(c => c.userId === user.id && (c.scheduledWorkType || c.workType || (c.isWfh ? 'wfh' : 'on_site')) === current.mode
       && Date.parse(c.checkInAt) < Date.parse(current.end) && (!c.checkOutAt || Date.parse(c.checkOutAt) > Date.parse(current.start)));
     if (current.mode !== 'off' && now >= new Date(Date.parse(current.start) + p.graceMinutes * 60000) && now < new Date(current.end) && !hasCheck) {
       for (const recipient of people.filter(u => u.id === user.id || ['manager', 'super_admin'].includes(u.role))) events.push({ key: `work_missing_${user.id}_${current.date}_${current.portion}_${recipient.id}`, userId: recipient.id, title: 'Missing check-in', body: user.displayName + ' has not checked in for the scheduled ' + current.mode.replace('_', ' ') + ' shift.' });

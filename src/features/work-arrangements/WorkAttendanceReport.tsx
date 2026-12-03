@@ -32,8 +32,8 @@ export function WorkAttendanceReport() {
     const result: { key: string; date: string; name: string; department: string; expected: string; actual: string; hours: string; status: string }[] = [];
     for (let date = start; date <= end; date = addDays(date, 1)) for (const user of users.filter(u => u.role !== 'spectator' && (employee === 'all' || u.id === employee) && (department === 'all' || departments[u.id] === department))) {
       const slots = slotsFor(user.id, date);
-      if (mode !== 'all' && !slots.some(s => s.mode === mode || mode === 'hybrid' && s.hybrid)) continue;
       const own = checks.filter(c => c.userId === user.id && (c.workDate || localParts(c.checkInAt, c.timezone || policy.timezone).date) === date);
+      if (mode !== 'all' && !slots.some(s => s.mode === mode || mode === 'hybrid' && s.hybrid) && !own.some(c => c.workType === mode)) continue;
       const hours = own.reduce((sum, c) => sum + (c.checkOutAt ? Math.max(0, Date.parse(c.checkOutAt) - Date.parse(c.checkInAt)) / 3600000 : 0), 0);
       const expected = [...new Set(slots.map(s => MODE_LABELS[s.mode]))].join(' / ');
       const actual = [...new Set(own.map(c => MODE_LABELS[c.workType as DailyMode] || c.workType))].join(' / ');

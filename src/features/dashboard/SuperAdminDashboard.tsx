@@ -111,7 +111,7 @@ export default function SuperAdminDashboard() {
   return (
     <div className="space-y-6">
       <AttendanceMonitor userRole={user?.role ?? 'staff'} />
-      <CheckInButton userId={user?.id ?? ''} userName={user?.displayName ?? ''} userJobRoles={jobRoleNamesFor(user?.id ?? '')} userRole={user?.role ?? 'super_admin'} />
+      <CheckInButton key={user?.id ?? ''} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Working today" value={workingTodayList.length} icon={CalendarCheck} onClick={() => setShowWorkingTodayModal(true)} />

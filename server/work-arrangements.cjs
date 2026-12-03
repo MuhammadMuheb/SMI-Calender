@@ -2,10 +2,14 @@ const { randomUUID } = require('node:crypto');
 const domain = () => import('../shared/work-arrangements.mjs');
 const rows = snap => snap.docs.map(d => ({ ...d.data(), id: d.id }));
 function canManage(actor, target) { return actor.role === 'super_admin' || actor.role === 'manager' && actor.id !== target.id && target.role === 'staff'; }
-async function loadContext(db, tx = db) {
+async function loadContext(db, tx = db, attendanceUserId) {
   const names = ['leave_requests', 'holidays', 'special_days', 'work_calendar', 'role_assignments', 'jobRoles'];
-  const snapshots = await Promise.all(names.map(name => tx === db ? db.collection(name).get() : tx.get(db.collection(name))));
-  const [leaves, holidays, specialDays, arrangements, assignments, roles] = snapshots.map(rows);
+  const [leaves, holidays, specialDays, arrangements, assignments, roles] = await Promise.all(names.map(async name => {
+    if (attendanceUserId && name === 'work_calendar') return [];
+    let query = db.collection(name);
+    if (attendanceUserId && ['leave_requests', 'role_assignments'].includes(name)) query = query.where('userId', '==', attendanceUserId);
+    return rows(await (tx === db ? query.get() : tx.get(query)));
+  }));
   for (const entry of [...leaves, ...holidays, ...specialDays]) if (typeof entry.date === 'string') entry.date = entry.date.split('T')[0];
   return { leaves, holidays, specialDays, arrangements, assignments, roles };
 }

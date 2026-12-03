@@ -62,6 +62,48 @@ test('check-ins use server mode/time, reject duplicates and enforce office geofe
   await attendanceAction(db, staff, { action: 'check-in', data: { locationId: 'office', latitude: 41.9, longitude: 12.5 } }, new Date('2026-11-26T09:00:00Z'));
   await attendanceAction(db, staff, { action: 'check-out' }, new Date('2026-11-26T12:00:00Z'));
 });
+test('the office selector and check-in enforce the same active role grants', async () => {
+  const worker = { ...staff, id: 'office-selector' };
+  await db.collection('users').doc(worker.id).set(worker);
+  await db.collection('jobRoles').doc('selector-role').set({ name: 'Executive' });
+  await db.collection('role_assignments').doc('selector-assignment').set({ userId: worker.id, jobRoleId: 'selector-role' });
+  const place = { latitude: 41.9, longitude: 12.5, radiusMeters: 200 };
+  const restricted = db.collection('locations').doc('restricted');
+  await restricted.set({ ...place, name: 'Restricted', allowed_roles: ['Office'] });
+  await db.collection('locations').doc('inactive').set({ ...place, name: 'Inactive', isActive: false });
+  const status = () => attendanceAction(db, worker, { action: 'status' }, now);
+  const checkIn = () => attendanceAction(db, worker, { action: 'check-in', data: { locationId: restricted.id, latitude: 41.9014, longitude: 12.5 } }, now);
+  assert.deepEqual((await status()).offices.map(o => o.id), ['office']);
+  await assert.rejects(checkIn(), e => e.status === 403);
+  for (const grant of [' Executive ', 'selector-role']) {
+    await restricted.update({ allowed_roles: [grant] });
+    const offered = (await status()).offices.find(o => o.id === restricted.id);
+    assert.equal(offered.radius, 200);
+  }
+  assert.equal((await checkIn()).active.locationId, restricted.id);
+  await attendanceAction(db, worker, { action: 'check-out' }, now);
+});
+test('employees can select WFH for an on-site shift without an arrangement or a missing-check-in reminder', async () => {
+  const when = new Date('2026-11-26T09:00:00Z');
+  for (const role of ['staff', 'manager', 'super_admin']) {
+    const worker = { id: 'direct-wfh-' + role, role, displayName: 'WFH employee', isActive: true };
+    await db.collection('users').doc(worker.id).set(worker);
+    const action = { action: 'check-in', data: { checkInMode: 'wfh' } };
+    const { active } = await attendanceAction(db, worker, action, when);
+    assert.equal(active.workType, 'wfh');
+    assert.equal(active.scheduledWorkType, 'on_site');
+    assert.equal(active.isWfh, true);
+    assert.equal(active.checkInLat, null);
+    assert.equal(active.arrangementId, null);
+    await assert.rejects(attendanceAction(db, worker, action, when), /already checked in/);
+    await attendanceAction(db, worker, { action: 'check-out' }, new Date('2026-11-26T11:00:00Z'));
+    await assert.rejects(attendanceAction(db, worker, action, new Date('2026-12-06T09:00:00Z')), /Monthly Sunday off/);
+  }
+  await runWorkReminders(db, new Date('2026-11-26T10:00:00Z'));
+  const reminders = await db.collection('notifications').get();
+  assert(!reminders.docs.some(doc => doc.id.startsWith('work_missing_direct-wfh-')));
+  for (const role of ['staff', 'manager', 'super_admin']) await db.collection('users').doc('direct-wfh-' + role).update({ isActive: false });
+});
 test('half-day changes create auditable attendance segments and revocation closes the active segment', async () => {
   const a = (await mutate(db, admin, { action: 'assign', data: { ...input, startDate: '2026-11-27', kind: 'half', portion: 'pm', userId: staff.id } }, now)).arrangement;
   const morning = await attendanceAction(db, staff, { action: 'check-in', data: { locationId: 'office', latitude: 41.9, longitude: 12.5 } }, new Date('2026-11-27T09:00:00Z'));
