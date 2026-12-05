@@ -57,3 +57,18 @@ test('Firestore serializes simultaneous Approve All decisions and rejects the st
   const requests = await db.collection('leave_requests').where('date', '==', '2026-10-08').get();
   assert.deepEqual(requests.docs.map(d => d.data().status).sort(), ['approved', 'pending']);
 });
+
+test('vacation range is atomic and simultaneous requests reserve the last day only once', async () => {
+  const userId = 'range';
+  await db.collection('users').doc(userId).set({ displayName: 'Range', role: 'staff', isActive: true, vacationOverride: 1, vacationOverrideAt: new Date().toISOString() });
+  const create = dates => call(userId, { action: 'create', data: { userId, dates, leaveType: 'paid_vacation' } });
+  const dates = ['2025-05-20', '2025-05-21'];
+  await db.collection('leave_requests').doc('keep-off').set({ userId, date: '2025-05-22', status: 'approved', leaveType: 'auto_assigned' });
+  assert.equal((await create(dates)).status, 409);
+  const mine = db.collection('leave_requests').where('userId', '==', userId);
+  assert.equal((await mine.get()).size, 1);
+  const results = await Promise.all(dates.map(date => create([date])));
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await mine.get()).size, 2);
+  assert.equal((await db.collection('leave_requests').doc('keep-off').get()).data().status, 'approved');
+});

@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import type { User, AuthState } from './types';
+import { detachPushDevice } from '@/features/notifications/pushManager';
 import { authenticateUser } from './authService';
 const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -29,7 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try { await authenticateUser(username, pin); return null; }
     catch (error) { return error instanceof Error ? error.message : 'Unable to sign in'; }
   };
-  const logout = () => { setUser(null); void signOut(auth); };
+  const logout = async () => { try { await detachPushDevice(); } catch { /* Browser unsubscribe and sign-out work independently of the relay. */ } await signOut(auth); setUser(null); };
   return <AuthContext.Provider value={{ user, login, logout }}>{loading ? <p role="status" className="p-8">Loading session...</p> : children}</AuthContext.Provider>;
 }
 export function useAuth(): AuthState {

@@ -1,10 +1,9 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useAppData } from '@/app/AppDataContext';
-import { useLeave } from '@/features/leave/LeaveContext';
+import { serverApi } from '@/lib/serverApi';
 import { getDisplayName } from '@/utils/dataValidation';
 import { todayStr } from '@/utils/dateUtils';
-import { fetchTasksForDate, insertTask, updateTask, completeGroupTasks, markMissedTasks, fetchCategories, fetchTemplates, logActivity, generateDailyTasks, fetchActivity, normalizeTask } from '@/features/tasks/taskService';
+import { fetchTasksForDate, insertTask, updateTask, fetchCategories, fetchTemplates, logActivity, fetchActivity, normalizeTask } from '@/features/tasks/taskService';
 
 /**
  * In-memory task shape. Firestore documents are written in camelCase
@@ -49,15 +48,12 @@ const TaskContext = createContext<TaskContextValue | null>(null);
 
 export function TaskProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const { users } = useAppData();
-  const { requests } = useLeave();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [categories, setCategories] = useState<TaskCategory[]>([]);
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(() => todayStr());
-  const hasGenerated = useRef(false);
 
   useEffect(() => {
     fetchCategories().then((c) => setCategories(c as TaskCategory[]));
@@ -86,27 +82,6 @@ export function TaskProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setSelectedDate(d);
   }, [selectedDate]);
-
-  useEffect(() => {
-    if (hasGenerated.current || !user || !users || users.length === 0) return;
-    hasGenerated.current = true;
-    const today = todayStr();
-    markMissedTasks(today);
-    const offIds = new Set(requests.filter((r) => r.date === today && r.status === 'approved').map((r) => r.userId));
-
-    // Bulletproof user mapping - NEVER crashes on displayName
-    const working = users
-      .filter((u) => u?.isActive && !offIds.has(u?.id))
-      .map((u) => ({
-        id: u?.id ?? 'unknown',
-        name: getDisplayName(u) || 'Unknown',
-        role: u?.role ?? 'staff',
-        jobRoles: Array.isArray(u?.jobRole) ? u.jobRole : ['Office'],
-      }))
-      .filter(w => w.id && w.id !== 'unknown'); // Filter out invalid entries
-
-    generateDailyTasks(today, working).then(count => { if (count > 0) refreshTasks(); });
-  }, [user, users, requests, refreshTasks]);
 
   const refreshActivity = useCallback(async () => {
     try {
@@ -164,12 +139,13 @@ export function TaskProvider({ children }: { children: ReactNode }) {
     if (!task) return false;
     const now = new Date().toISOString();
     const userName = user?.displayName ?? user?.username ?? 'Unknown';
-    const ok = await updateTask(id, { status: 'done', completedAt: now, completedBy: user.id, completedByName: userName });
-    if (!ok) return false;
     if (task.group_id) {
-      await completeGroupTasks(task.group_id, user.id, userName);
+      try { await serverApi('tasks', { action: 'complete-group', id }); }
+      catch { return false; }
       setTasks(prev => prev.map(t => t.group_id === task.group_id ? { ...t, status: 'done', completed_at: now, completed_by: user.id, completed_by_name: userName } : t));
     } else {
+      const ok = await updateTask(id, { status: 'done', completedAt: now, completedBy: user.id, completedByName: userName });
+      if (!ok) return false;
       setTasks(prev => prev.map(t => t.id === id ? { ...t, status: 'done', completed_at: now, completed_by: user.id, completed_by_name: userName } : t));
     }
     await logActivity({ task_id: id, actor_id: user.id, actor_name: userName, action: 'completed', detail: `Completed "${task.title}"` });

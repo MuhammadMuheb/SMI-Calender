@@ -62,7 +62,7 @@ async function call(handler, token, body, method = 'POST') {
 }
 beforeEach(() => {
   rows = new Map(); sequence = 0; queue = Promise.resolve();
-  for (const [id, role] of [['a','staff'],['b','staff'],['m','manager'],['root','super_admin']]) rows.set('users/' + id, { id, username: id, displayName: id, role, isActive: true });
+  for (const [id, role] of [['a','staff'],['b','staff'],['m','manager'],['root','super_admin']]) rows.set('users/' + id, { id, username: id, displayName: id, role, isActive: true, createdAt: "2020-01-01" });
   rows.set('role_assignments/a', { userId: 'a', jobRoleId: 'guide', isPrimary: true });
   rows.set('role_assignments/b', { userId: 'b', jobRoleId: 'guide', isPrimary: true });
   rows.set('jobRoles/guide', { shiftStart: '09:00', shiftEnd: '18:00' });
@@ -299,12 +299,12 @@ test('swap acceptance transfers once and rejects the wrong receiver', async () =
   const results = await Promise.all([call(swaps, 'receiver', { action: 'accept', id: 'original' }), call(swaps, 'receiver', { action: 'accept', id: 'original' })]);
   assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 409]);
   assert.equal(rows.get('leave_requests/original').status, 'cancelled');
-  assert.equal([...rows.values()].filter(r => r.userId === 'b' && r.status === 'approved').length, 1);
+  assert.equal([...rows.entries()].filter(([path,r]) => path.startsWith('leave_requests/') && r.userId === 'b' && r.status === 'approved').length, 1);
 });
 test('login reads only server credentials and rate limits bad attempts', async () => {
   rows.set('user_credentials/a', { pinHash: hashPin('4321') });
-  assert.equal((await call(session, null, { username: 'a', pin: '4321' })).statusCode, 200);
-  for (let i = 0; i < 7; i++) assert.equal((await call(session, null, { username: 'a', pin: '0000' })).statusCode, 401);
+  for (let i = 0; i < 10; i++) assert.equal((await call(session, null, { username: 'a', pin: '4321' })).statusCode, 200);
+  for (let i = 0; i < 8; i++) assert.equal((await call(session, null, { username: 'a', pin: '0000' })).statusCode, 401);
   assert.equal((await call(session, null, { username: 'a', pin: '4321' })).statusCode, 429);
 });
 test('Rome shift times respect summer/winter time and overnight shifts', () => {
@@ -337,4 +337,107 @@ test('work arrangement API rejects unsigned and spectator mutations and scopes e
   assert.equal((await call(work, 'manager', { action: 'policy', data: {} })).statusCode, 403);
   rows.set('work_arrangements/private', { userId: 'm', requesterRole: 'manager', reason: 'private' });
   assert.equal((await call(work, 'receiver', { action: 'list' })).body.arrangements.length, 0);
+});
+
+test('group completion requires an assignee and commits all legacy and current copies together', async () => {
+  const tasks = require('../api/tasks.js');
+  rows.set('tasks/first', { group_id: 'shared', assigned_to: 'a', status: 'pending' });
+  rows.set('tasks/second', { groupId: 'shared', assignedTo: 'b', status: 'pending' });
+  const body = { action: 'complete-group', id: 'first' };
+  assert.equal((await call(tasks, 'receiver', body)).statusCode, 403);
+  assert.equal(rows.get('tasks/first').status, 'pending');
+  assert.equal((await call(tasks, 'staff', body)).statusCode, 200);
+  assert.equal(rows.get('tasks/first').status, 'done');
+  assert.equal(rows.get('tasks/second').completedBy, 'a');
+});
+
+test('a shared push device has one owner while a second device stays registered', async () => {
+  const { bindDevice } = require('../server/push-devices.cjs');
+  const subscription = endpoint => ({ endpoint: 'https://fcm.googleapis.com/' + endpoint, auth: 'a'.repeat(22), p256dh: 'b'.repeat(87) });
+  const bind = (id, endpoint, action = 'subscribe') => bindDevice(db, { id }, { action, subscription: subscription(endpoint) });
+  await bind('a','phone');
+  await bind('a','tablet');
+  await bind('b','tablet');
+  await bind('a','tablet','unsubscribe');
+  const devices = () => [...rows.entries()].filter(([p]) => p.startsWith('push_devices/')).map(([,v]) => v.userId).sort();
+  assert.deepEqual(devices(), ['a','b']);
+  await bind('b','tablet','unsubscribe');
+  assert.deepEqual(devices(), ['a']);
+});
+
+test('approval preserves automatic leave when vacation or sick leave is approved', async () => {
+  rows.set('users/a', { ...rows.get('users/a'), regularOverride: 2 });
+  rows.set('leave_requests/assigned', { userId: 'a', date: '2026-10-07', leaveType: 'auto_assigned', status: 'approved' });
+  for (const [leaveType,date] of [['paid_vacation','2026-10-08'], ['sick_day','2026-10-09']]) {
+    rows.set('leave_requests/' + leaveType, { userId: 'a', date, leaveType, status: 'pending' });
+    const result = await call(leave, 'manager', { action: 'update', id: leaveType, data: { status: 'approved' } });
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(result.body.cancelledIds, []);
+  }
+  assert.equal(rows.get('leave_requests/assigned').status, 'approved');
+  const moved = await call(leave, 'staff', { action: 'create', data: { userId: 'a', date: '2026-10-12', leaveType: 'regular_day_off', staffNote: 'move_from:assigned' } });
+  assert.equal(moved.statusCode, 200);
+  assert.equal(rows.get('leave_requests/assigned').status, 'approved');
+  assert.equal((await call(leave, 'manager', { action: 'update', id: moved.body.id, data: { status: 'approved' } })).statusCode, 200);
+  assert.equal(rows.get('leave_requests/assigned').status, 'cancelled');
+});
+
+test('scheduler generates each eligible recurring task once and marks earlier tasks missed', async () => {
+  const { maintainTasks } = require('../server/tasks.cjs');
+  const { DEFAULT_POLICY } = await import('../shared/work-arrangements.mjs');
+  const context = { roles: [], assignments: [], arrangements: [] };
+  const people = ['a','b'].map(id => rows.get('users/' + id));
+  const now = new Date('2026-10-07T09:00:00Z');
+  rows.set('task_templates/daily', { isActive: true, title: 'Open office', recurrence: 'daily' });
+  rows.set('tasks/old', { date: '2026-10-06', status: 'pending' });
+  await Promise.all([1,2].map(() => maintainTasks(db, now, context, people, DEFAULT_POLICY)));
+  assert.equal(rows.get('tasks/old').status, 'missed');
+  assert.deepEqual([...rows.values()].filter(d => d.templateId === 'daily').map(d => d.assignedTo).sort(), ['a','b']);
+});
+
+test('interrupted deletion disables the account and a later run finishes cleanup once', async () => {
+  const { startDeletion, finishDeletion } = require('../server/user-deletion.cjs');
+  rows.set('check_ins/old', {userId: 'a'});
+  rows.set('tasks/own', {assigned_to:'a'});
+  const ref = db.collection('user_deletions').doc('a');
+  await assert.rejects(startDeletion(db, { deleteUser: async () => { throw Error('temporarily unavailable'); } }, 'a', { id:'root' }), /temporarily unavailable/);
+  assert.equal(rows.get('users/a').isActive, false);
+  rows.get(ref.path).leaseUntil = 0;
+  await finishDeletion(db, { deleteUser: async () => {} }, ref);
+  assert.equal(rows.has('users/a'), false);
+  assert.equal(rows.has('check_ins/old'), false);
+  assert.equal(rows.get('tasks/own').assigned_to, null);
+  assert.equal(rows.has(ref.path), false);
+});
+
+test('a staff request queues a manager phone alert in the same commit as the inbox entry', async () => {
+  const result = await call(leave, 'staff', { action:'create', data:{ userId:'a', date:'2026-10-07', leaveType:'sick_day' } });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.body.request.status, 'pending');
+  const notices = [...rows.entries()].filter(([p,n]) => p.startsWith('notifications/') && n.entityId === result.body.id);
+  assert.deepEqual(notices.filter(([,n]) => n.pushPending === true).map(([,n]) => n.userId).sort(), ['m','root']);
+});
+
+test('bulk special day includes only employees who received it', async () => {
+  rows.get('users/a').regularOverride = 1;
+  const result = await call(leave, 'admin', { action:'assign-all', data:{ date:'2026-10-07', name:'Team day', consumesBalance:true } });
+  assert.equal(result.statusCode, 200);
+  const day = [...rows.entries()].find(([key]) => key.startsWith('special_days/'))[1];
+  assert.equal(day.appliesToAll, false);
+  assert.equal(day.appliesTo.includes('a'), false);
+  assert.equal(day.appliesTo.includes('b'), true);
+  assert.deepEqual(result.body.skipped.map(s => s.name), ['a']);
+});
+
+test('swap cannot exceed quota or break a second job role; original leave stays approved', async () => {
+  rows.set('leave_requests/source', { userId:'a', date:'2026-10-07', leaveType:'regular_day_off', status:'approved' });
+  rows.get('users/b').regularOverride = 1;
+  assert.equal((await call(swaps, 'staff', { action:'propose', originalRequestId:'source', receiverId:'b' })).statusCode, 200);
+  const accept = () => call(swaps, 'receiver', { action:'accept', id:'source' });
+  assert.equal((await accept()).statusCode, 409);
+  rows.get('users/b').regularOverride = 6;
+  rows.set('role_assignments/second', { userId:'b', jobRoleId:'second' });
+  rows.set('staffing_rules/second', { jobRoleId:'second', minimumRequired:1, enforcement:'hard_block', dayOfWeek:null });
+  assert.equal((await accept()).statusCode, 409);
+  assert.equal(rows.get('leave_requests/source').status, 'approved');
 });

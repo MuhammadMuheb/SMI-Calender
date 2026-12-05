@@ -1,5 +1,5 @@
 import { TranslatedText } from '@/i18n/LanguageContext';
-import { isWeekend } from '../../../shared/work-arrangements.mjs';
+import { useWorkArrangements } from '@/features/work-arrangements/WorkArrangementsContext';
 import { useState } from 'react';
 import { ArrowLeft, BarChart3, CalendarCheck, ClipboardCheck, Clock, Inbox, MapPin, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,6 +25,7 @@ import AttendanceMonitor from '@/features/attendance/components/AttendanceMonito
 import ShiftStatusBoard from '@/features/attendance/components/ShiftStatusBoard';
 
 export default function SuperAdminDashboard() {
+  const { slotsFor } = useWorkArrangements();
   const { user } = useAuth();
   const { requests, getPendingRequests } = useLeave();
   const { users, jobRoles, roleAssignments, jobRoleNamesFor } = useAppData();
@@ -57,7 +58,7 @@ export default function SuperAdminDashboard() {
   const tomorrowLabel = tomorrow.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 
   const approvedTomorrow = requests.filter((r) => r.date === tomorrowStr && r.status === 'approved');
-  const offTomorrowIds = new Set(approvedTomorrow.map((r) => r.userId));
+  const offTomorrowIds = new Set(activeStaff.filter(u => slotsFor(u.id, tomorrowStr).every(s => s.mode === 'off')).map(u => u.id));
   const onDutyTomorrow = activeStaff.filter((u) => !offTomorrowIds.has(u.id));
 
   const today = todayStr();
@@ -97,8 +98,7 @@ export default function SuperAdminDashboard() {
     }
   };
 
-  const offTodayIds = new Set(requests.filter((r) => r.date === today && r.status === 'approved').map((r) => r.userId));
-  if (isWeekend(today)) activeStaff.filter(u => u.weekendsOff).forEach(u => offTodayIds.add(u.id));
+  const offTodayIds = new Set(activeStaff.filter(u => slotsFor(u.id, today).every(s => s.mode === 'off')).map(u => u.id));
   const workingTodayList = activeStaff.filter((u) => !offTodayIds.has(u.id));
   const offTodayList = activeStaff.filter((u) => offTodayIds.has(u.id));
 

@@ -4,7 +4,6 @@ import { localParts, type DailyMode } from '../../../../shared/work-arrangements
 import { useState, useEffect, useMemo } from 'react';
 import { CalendarDays, ChevronRight, Download, House, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
-import { exportAttendanceCSV } from '@/features/attendance/attendanceUtils';
 import {
   fetchCheckInsBetween, fetchUserCheckInsBetween, localMonthRange, type CheckInData,
 } from '@/features/attendance/services/checkInsService';
@@ -33,7 +32,7 @@ function getBreakForRoles(roles: string[]): number {
 interface AttendanceRow {
   id: string; user_id: string; user_name: string; role: string; job_role: string[];
   location_name: string; check_in_at: string; check_out_at: string | null;
-  is_wfh: boolean; work_type: string; auto_checked_out: boolean; workDate?: string; timezone?: string; breakMinutes?: number;
+  is_wfh: boolean; work_type: string; auto_checked_out: boolean; workDate?: string; timezone?: string; breakMinutes?: number; dailyBreakMinutes?: number;
 }
 interface DaySummary { date: string; entries: AttendanceRow[]; totalGrossHours: number; totalBreakHours: number; totalNetHours: number; }
 interface StaffSummary { user_id: string; user_name: string; job_role: string[]; days: DaySummary[]; totalDaysWorked: number; totalGrossHours: number; totalBreakHours: number; totalNetHours: number; wfhDays: number; onSiteDays: number; remoteDays: number; }
@@ -87,14 +86,19 @@ export default function AttendanceSummary({ currentUserId, currentUserRole }: At
   useEffect(() => {
     let cancelled = false;
     const [year, month] = selectedMonth.split('-').map(Number);
-    const [start, end] = localMonthRange(year, month);
+    const [monthStart, monthEnd] = localMonthRange(year, month);
+    // Include overnight shifts and timezones on either side of the viewer's month.
+    const padding = 2 * 86400000;
+    const start = new Date(Date.parse(monthStart) - padding).toISOString();
+    const end = new Date(Date.parse(monthEnd) + padding).toISOString();
     const request = canViewAll
       ? fetchCheckInsBetween(start, end)
       : fetchUserCheckInsBetween(currentUserId, start, end);
     request
       .then((data) => {
         if (cancelled) return;
-        setRawRecords(data);
+        setRawRecords(data.filter(row => typeof row.checkInAt === 'string' &&
+          (row.workDate || localParts(row.checkInAt, row.timezone || 'Europe/Rome').date).startsWith(selectedMonth)));
         setLoading(false);
       })
       .catch(() => {
@@ -126,7 +130,7 @@ export default function AttendanceSummary({ currentUserId, currentUserRole }: At
           is_wfh: r.isWfh || false,
           work_type: r.workType || (r.isWfh ? 'wfh' : 'on_site'),
           auto_checked_out: r.autoCheckedOut || false,
-          workDate: r.workDate, timezone: r.timezone,
+          dailyBreakMinutes: r.dailyBreakMinutes, workDate: r.workDate, timezone: r.timezone,
         };
       });
   }, [rawRecords, users, canViewAll, selectedStaffId, currentUserId]);
@@ -143,7 +147,7 @@ export default function AttendanceSummary({ currentUserId, currentUserRole }: At
       const sortedDates = Array.from(byDate.keys()).sort();
       for (const date of sortedDates) {
         const sorted = byDate.get(date)!.sort((a, b) => a.check_in_at.localeCompare(b.check_in_at));
-        let remainingBreak = getBreakForRoles(first.job_role);
+        let remainingBreak = sorted[0].dailyBreakMinutes ?? getBreakForRoles(first.job_role);
         const entries = sorted.map(entry => {
           const grossMinutes = entry.check_out_at ? Math.max(0, Date.parse(entry.check_out_at) - Date.parse(entry.check_in_at)) / 60000 : 0;
           const breakMinutes = Math.min(remainingBreak, grossMinutes);
@@ -171,10 +175,15 @@ export default function AttendanceSummary({ currentUserId, currentUserRole }: At
   async function handleExport() {
     setExporting(true);
     try {
-      const [year, month] = selectedMonth.split('-').map(Number);
-      // exportAttendanceCSV takes a 0-based month.
-      const csv = await exportAttendanceCSV(year, month - 1);
-      if (csv === null || csv.split('\n').length <= 1) {
+      const rows = [['Employee', 'Work date', 'Check-in', 'Check-out', 'Location', 'Gross hours', 'Break hours', 'Net hours']];
+      for (const staff of summaries) for (const day of staff.days) for (const entry of day.entries) {
+        const hours = calcEntryHours(entry);
+        rows.push([staff.user_name, day.date, entry.check_in_at, entry.check_out_at || 'Open', entry.location_name,
+          hours.gross.toFixed(3), hours.breakH.toFixed(3), hours.net.toFixed(3)]);
+      }
+      const cell = (s: string) => '"' + (/^[=+@\-\t\r]/.test(s) ? "'" : '') + s.replaceAll('"', '""') + '"';
+      const csv = rows.map(row => row.map(cell).join(',')).join('\r\n');
+      if (rows.length < 2) {
         toast('No attendance records to export for this month.');
       } else {
         downloadCsv(csv, `attendance-${selectedMonth}.csv`);
@@ -217,7 +226,7 @@ export default function AttendanceSummary({ currentUserId, currentUserRole }: At
               </Select>
             )}
             {isAdmin && (
-              <Button variant="outline" size="lg" className="h-10" onClick={handleExport} disabled={exporting}>
+              <Button variant="outline" size="lg" className="h-10" onClick={handleExport} disabled={exporting || loading}>
                 {exporting ? <Spinner /> : <Download />}
                 {exporting ? 'Exporting…' : 'Export CSV'}
               </Button>
@@ -259,7 +268,7 @@ function StaffCard({ staff }: { staff: StaffSummary }) {
           {staff.user_name}
           {staff.job_role.map((r) => <Badge key={r} variant="secondary">{r}</Badge>)}
         </CardTitle>
-        <CardDescription>Break: {getBreakForRoles(staff.job_role)} min a day</CardDescription>
+        <CardDescription>Recorded breaks: {formatH(staff.totalBreakHours)}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">

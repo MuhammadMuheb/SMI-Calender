@@ -22,11 +22,12 @@ import CoffeeLeaderboard from '@/features/admin/pages/CoffeeLeaderboard';
 import WorkingTodayModal from '@/features/dashboard/components/WorkingTodayModal';
 import CheckInButton from '@/features/attendance/components/CheckInButton';
 import AttendanceSummary from '@/features/attendance/components/AttendanceSummary';
-import { isWeekend } from '../../../shared/work-arrangements.mjs';
+import { useWorkArrangements } from '@/features/work-arrangements/WorkArrangementsContext';
 
 export default function StaffDashboard() {
+  const { slotsFor } = useWorkArrangements();
   const { user } = useAuth();
-  const { getBalance, getUserRequests, requests } = useLeave();
+  const { getBalance, getUserRequests } = useLeave();
   const { users, jobRoleNamesFor } = useAppData();
   const [showRequestForm, setShowRequestForm] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -70,8 +71,7 @@ export default function StaffDashboard() {
   // Working today
   const activeStaff = users.filter((u) => u.isActive && u.role === 'staff');
   const today = todayStr();
-  const offTodayIds = new Set(requests.filter((r) => r.date === today && r.status === 'approved').map((r) => r.userId));
-  if (isWeekend(today)) activeStaff.filter(u => u.weekendsOff).forEach(u => offTodayIds.add(u.id));
+  const offTodayIds = new Set(activeStaff.filter(u => slotsFor(u.id, today).every(s => s.mode === 'off')).map(u => u.id));
   const workingToday = activeStaff.filter((u) => !offTodayIds.has(u.id));
   const offToday = activeStaff.filter((u) => offTodayIds.has(u.id));
 
@@ -80,8 +80,7 @@ export default function StaffDashboard() {
   tomorrow.setDate(tomorrow.getDate() + 1);
   const tomorrowStr = formatDateLocal(tomorrow);
   const tomorrowLabel = tomorrow.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  const offTomorrowIds = new Set(requests.filter((r) => r.date === tomorrowStr && r.status === 'approved').map((r) => r.userId));
-  if (isWeekend(tomorrowStr)) activeStaff.filter(u => u.weekendsOff).forEach(u => offTomorrowIds.add(u.id));
+  const offTomorrowIds = new Set(activeStaff.filter(u => slotsFor(u.id, tomorrowStr).every(s => s.mode === 'off')).map(u => u.id));
   const workingTomorrow = activeStaff.filter((u) => !offTomorrowIds.has(u.id));
   const offTomorrow = activeStaff.filter((u) => offTomorrowIds.has(u.id));
 

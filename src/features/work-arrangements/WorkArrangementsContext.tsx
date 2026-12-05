@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, doc, onSnapshot } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { serverApi } from '@/lib/serverApi';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -17,7 +17,7 @@ const Context = createContext<WorkContext | null>(null);
 export function WorkArrangementsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const { requests } = useLeave();
-  const { holidays, specialDays } = useAppData();
+  const { holidays, specialDays, roleAssignments, jobRoles } = useAppData();
   const [data, setData] = useState<WorkData>({ arrangements: [], policy: DEFAULT_POLICY, teamPolicy: DEFAULT_POLICY, departments: {} });
   const [calendar, setCalendar] = useState<Arrangement[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,21 +32,18 @@ export function WorkArrangementsProvider({ children }: { children: ReactNode }) 
     finally { if (run === generation.current) setLoading(false); }
   }, []);
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 30000);
-    const focus = () => void refresh();
-    window.addEventListener('focus', focus);
+    const changes = onSnapshot(doc(db, 'calendar_changes', 'work'), () => void refresh(),
+      () => setError('Work schedule disconnected. Reload to reconnect.'));
     const stop = onSnapshot(collection(db, 'work_calendar'), snapshot => {
       setCalendar(snapshot.docs.map(d => ({ ...d.data(), id: d.id })) as Arrangement[]);
-      void refresh();
     }, () => setError('Work calendar disconnected. Reload to reconnect.'));
     return () => {
       // This is a request-generation counter, not a DOM ref; invalidate outstanding requests on cleanup.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       generation.current++;
-      clearInterval(timer); window.removeEventListener('focus', focus); stop();
+      changes(); stop();
     };
-  }, [refresh, user?.id]);
+  }, [refresh, user?.id, roleAssignments, jobRoles]);
   const mutate = useCallback(async (body: Record<string, unknown>) => {
     await serverApi('work-arrangements', body);
     await refresh();

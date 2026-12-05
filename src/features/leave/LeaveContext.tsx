@@ -1,3 +1,4 @@
+import { useAuth } from '@/features/auth/AuthContext';
 import {
   createContext, useContext, useState, useEffect, useMemo, useCallback, useRef, type ReactNode,
 } from 'react';
@@ -108,9 +109,11 @@ export function LeaveProvider({ children }: { children: ReactNode }) {
   const { users, staffingRules, roleAssignments, jobRoles } = useAppData();
   const { markEntityAsRead } = useNotifications();
 
-  // Live feed of all leave requests.
+  const { user: viewer } = useAuth();
+  // Private records and sanitized team absences are combined by document ID.
   useEffect(() => {
-    const unsubscribe = listenLeaveRequests(
+    if (!viewer) return;
+    const unsubscribe = listenLeaveRequests(viewer,
       (data) => {
         setRawRequests(validateLeaveRequests(data));
         setError(null);
@@ -122,7 +125,7 @@ export function LeaveProvider({ children }: { children: ReactNode }) {
       },
     );
     return unsubscribe;
-  }, []);
+  }, [viewer]);
 
   // Keep each request's userRef in sync with the current user directory.
   const requests = useMemo(() => {
@@ -230,7 +233,9 @@ export function LeaveProvider({ children }: { children: ReactNode }) {
 
     if (COUNTED_LEAVE_TYPES.includes(leaveType)) {
       const month = getMonthAllowance(userId, normalizedDate);
-      if (month.remaining <= 0) {
+      const sourceId = /(?:^|[| ]+)move_from:([^ |]+)/.exec(note)?.[1];
+      const sameMonthMove = sourceId && requests.some(r => r.id === sourceId && r.userId === userId && r.status === 'approved' && r.date.slice(0,7) === normalizedDate.slice(0,7));
+      if (month.remaining <= 0 && !sameMonthMove) {
         return `No days off left in ${month.monthLabel}: ${month.used + month.pending} of ${month.allowance} are used or requested, including the first Sunday.`;
       }
     }
@@ -247,20 +252,11 @@ export function LeaveProvider({ children }: { children: ReactNode }) {
       saved = await saveRequest(userId, userRef, normalizedDate, leaveType, note, autoApprove ? 'approved' : 'pending');
     } catch (err) {
       console.error('Failed to save leave request:', err);
-      return 'Failed to save your request — please try again';
+      return err instanceof Error ? err.message : 'Failed to save your request — please try again';
     }
-
-    const displayName = userRef.displayName ?? 'Unknown';
-    await insertAuditLog({
-      actorId: userId, actorName: displayName,
-      action: 'leave_requested', entityType: 'leave_request', entityId: saved.id,
-      description: `${displayName} requested ${LEAVE_TYPE_LABELS[leaveType] ?? leaveType} for ${shortDate(normalizedDate)}`,
-    });
 
     if (saved.status === 'approved') {
       notifyManagersOfDeduction(saved, [...approvedRequests, saved], users);
-    } else {
-      await notifyApproversOfNewRequest(saved, shortDate(normalizedDate), users);
     }
     if (isExceedingQuota) {
       await notifyAdminsOfQuotaExceeded(saved, balance, leaveType, users);
@@ -304,37 +300,19 @@ export function LeaveProvider({ children }: { children: ReactNode }) {
       if (staffingErr) return `${shortDate(d)}: ${staffingErr}`;
     }
 
-    const saved: LeaveRequest[] = [];
+    let saved: LeaveRequest[];
     try {
-      for (const d of dates) {
-        saved.push(await saveRequest(userRef.id, userRef, d, leaveType, note, 'pending'));
-      }
+      const result = await serverApi<{ requests: LeaveRequest[] }>('leave', { action: 'create', data: { userId: userRef.id, dates, leaveType, staffNote: note } });
+      saved = result.requests;
     } catch (err) {
-      console.error('Failed to save range request:', err);
-      return saved.length > 0
-        ? `Only ${saved.length} of ${dates.length} days were saved — please check your requests and try again`
-        : 'Failed to save your request — please try again';
-    }
-
-    const typeLabel = LEAVE_TYPE_LABELS[leaveType] ?? leaveType;
-    const rangeLabel = dates.length === 1 ? shortDate(start) : `${shortDate(start)} – ${shortDate(end)} (${dates.length} days)`;
-    await insertAuditLog({
-      actorId: userRef.id, actorName: userRef.displayName,
-      action: 'leave_requested', entityType: 'leave_request', entityId: saved[0].id,
-      description: `${userRef.displayName} requested ${typeLabel} for ${rangeLabel}`,
-    });
-    const pending = saved.filter((r) => r.status === 'pending');
-    if (pending.length > 0) {
-      const pendingLabel = pending.length === 1 ? shortDate(pending[0].date)
-        : `${shortDate(pending[0].date)} – ${shortDate(pending[pending.length - 1].date)} (${pending.length} days needing review)`;
-      await notifyApproversOfNewRequest(pending[0], pendingLabel, users);
+      return err instanceof Error ? err.message : 'Failed to save vacation';
     }
     const newlyApproved = saved.filter((r) => r.status === 'approved');
     if (newlyApproved.length > 0) {
       notifyManagersOfDeduction(newlyApproved[newlyApproved.length - 1], [...approvedRequests, ...newlyApproved], users);
     }
     return null;
-  }, [requests, approvedRequests, users, staffingRules, roleAssignments, jobRoles, saveRequest, getVacationAvailable]);
+  }, [requests, approvedRequests, users, staffingRules, roleAssignments, jobRoles, getVacationAvailable]);
 
   const cancelRequest = useCallback(async (requestId: string): Promise<string | null> => {
     markEntityAsRead(requestId);
@@ -422,7 +400,7 @@ export function LeaveProvider({ children }: { children: ReactNode }) {
 
   const directAssign = useCallback(async (
     targetUserId: string, targetUserName: string,
-    targetUserRole: 'staff' | 'manager' | 'super_admin',
+    _targetUserRole: 'staff' | 'manager' | 'super_admin',
     date: string, leaveType: LeaveType, adminName: string,
   ): Promise<string | null> => {
     const normalizedDate = normalizeDateStr(date);
@@ -440,17 +418,9 @@ export function LeaveProvider({ children }: { children: ReactNode }) {
       }
     }
     try {
-      const existing = requests.filter(
-        (r) => r.userId === targetUserId && r.date === normalizedDate && r.status !== 'cancelled',
-      );
-      for (const r of existing) {
-        await updateLeaveRequestDb(r.id, { status: 'cancelled' });
-      }
-
-      const saved = await saveRequest(
-        targetUserId, { id: targetUserId, displayName: targetUserName, role: targetUserRole },
-        normalizedDate, leaveType, '', 'approved', adminNote,
-      );
+      const { request: saved } = await serverApi<{ request: LeaveRequest }>('leave', {
+        action: 'create', data: { userId: targetUserId, date: normalizedDate, leaveType, status: 'approved', approverNote: adminNote, replaceExisting: true },
+      });
 
       await insertAuditLog({
         actorId: 'admin', actorName: adminName,
@@ -469,7 +439,7 @@ export function LeaveProvider({ children }: { children: ReactNode }) {
       console.error('Direct assignment failed:', err);
       return err instanceof Error && err.message ? err.message : 'Could not assign leave — please try again';
     }
-  }, [requests, approvedRequests, users, saveRequest, getMonthAllowance]);
+  }, [requests, approvedRequests, users, getMonthAllowance]);
 
   const assignDayOffToEveryone = useCallback(async (date: string, name: string, consumesBalance: boolean) => {
     return serverApi<AssignAllResult>('leave', { action: 'assign-all', data: { date: normalizeDateStr(date), name, consumesBalance } });
@@ -692,27 +662,6 @@ function notifyUserOfDirectAssignment(
     `${adminName} assigned you ${typeLabel.toLowerCase()} for ${shortDate(date)}.${note ? `\n\nNote: ${note}` : ''}`,
     requestId, 'assignment',
   );
-}
-
-/**
- * Tell everyone who can approve this request that it is waiting. Staff
- * requests go to managers and super admins; a manager's request can only be
- * decided by a super admin, so only they are notified.
- */
-async function notifyApproversOfNewRequest(
-  req: LeaveRequest, whenLabel: string, users: { id: string; role: string; isActive: boolean }[],
-): Promise<void> {
-  const requesterRole = req.userRef?.role ?? 'staff';
-  const approverRoles = requesterRole === 'staff' ? ['manager', 'super_admin'] : ['super_admin'];
-  const recipients = users.filter((u) => u.isActive && approverRoles.includes(u.role) && u.id !== req.userId);
-  if (recipients.length === 0) {
-    console.warn('No active approvers found for new leave request', req.id);
-    return;
-  }
-  const typeLabel = LEAVE_TYPE_LABELS[req.leaveType] ?? req.leaveType;
-  const title = `New ${typeLabel.toLowerCase()} request`;
-  const body = `${req.userRef.displayName} requested ${typeLabel.toLowerCase()} for ${whenLabel}.${req.staffNote ? `\n\nNote: ${req.staffNote}` : ''}`;
-  await Promise.all(recipients.map((r) => notify(r.id, 'new_request_pending', title, body, req.id, 'new-request')));
 }
 
 function getVacationAccrual(userId: string, users: { id: string; createdAt: string; vacationOverride?: number | null; vacationOverrideAt?: string | null }[]): number {

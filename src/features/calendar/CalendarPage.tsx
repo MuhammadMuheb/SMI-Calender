@@ -327,12 +327,12 @@ function useDayAttendanceCounts(date: string) {
 
   useEffect(() => {
     const [start, end] = localDayRange(date);
-    return onSnapshot(query(collection(db, 'check_ins'), where('checkInAt', '>=', start), where('checkInAt', '<=', end)), snapshot => {
+    return onSnapshot(query(collection(db, 'attendance_presence'), where('checkInAt', '>=', start), where('checkInAt', '<=', end)), snapshot => {
       const latest = new Map<string, { isWfh: boolean; checkInAt: string }>();
       snapshot.docs.forEach(d => {
         const row = d.data();
         const prior = latest.get(row.userId);
-        if (!prior || row.checkInAt > prior.checkInAt) latest.set(row.userId, { isWfh: !!row.isWfh, checkInAt: row.checkInAt });
+        if (!prior || row.checkInAt > prior.checkInAt) latest.set(row.userId, { isWfh: !!row.isWfh || row.workType === 'remote', checkInAt: row.checkInAt });
       });
       const remote = [...latest.values()].filter(r => r.isWfh).length;
       setCounts({ date, office: latest.size - remote, remote });

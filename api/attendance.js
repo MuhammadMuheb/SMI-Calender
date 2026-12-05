@@ -1,3 +1,4 @@
+const { publishAttendance, dailyBreak } = require('../server/team-calendar.cjs');
 const { services, requireUser } = require('../server/firebase.cjs');
 const { runAttendance } = require('../server/attendance.cjs');
 const { fail } = require('../server/leave.cjs');
@@ -41,13 +42,19 @@ module.exports = async (req, res) => {
         await tx.get(userLock);
         const otherChecks = await tx.get(db.collection('check_ins').where('userId', '==', userId));
         if (otherChecks.docs.some(c => c.id !== ref.id && Date.parse(c.data().checkInAt) < (checkOutAt ? Date.parse(checkOutAt) : Infinity) && (c.data().checkOutAt ? Date.parse(c.data().checkOutAt) : Infinity) > Date.parse(checkInAt))) fail('This attendance interval overlaps another check-in', 409);
-        tx.set(ref, { ...old, userId, userName: user.displayName, userRole: user.role, checkInAt: new Date(checkInAt).toISOString(), checkOutAt: checkOutAt ? new Date(checkOutAt).toISOString() : null,
+        const record = { ...old, dailyBreakMinutes: old?.dailyBreakMinutes ?? dailyBreak(context, userId), userId, userName: user.displayName, userRole: user.role, checkInAt: new Date(checkInAt).toISOString(), checkOutAt: checkOutAt ? new Date(checkOutAt).toISOString() : null,
           locationId: workType === 'on_site' ? locationId : '', locationName: isWfh ? 'Home' : workType === 'remote' ? 'Remote' : location.name, isWfh, workType,
           workDate: scheduled.date, timezone: scheduled.timezone, scheduledStart: scheduled.start, scheduledEnd: scheduled.end,
           arrangementId: scheduled.arrangementId,
-          editedBy: actor.id, editReason: reason, updatedAt: new Date().toISOString() });
+          editedBy: actor.id, editReason: reason, updatedAt: new Date().toISOString() };
+        tx.set(ref, record);
+        publishAttendance(tx, db, ref.id, record);
         tx.set(userLock, { updatedAt: new Date().toISOString() });
-      } else tx.delete(ref);
+      } else {
+        tx.delete(ref);
+        tx.delete(db.collection('attendance_presence').doc(ref.id));
+        tx.delete(db.collection('team_attendance').doc(ref.id));
+      }
       tx.create(db.collection('audit_log').doc(), { actorId: actor.id, actorName: actor.displayName, action: 'attendance_' + action, entityType: 'check_in', entityId: ref.id,
         description: actor.displayName + ': ' + reason, before: old || null, createdAt: new Date().toISOString() });
     });

@@ -18,16 +18,12 @@ async function flushWorkPush(db) {
     if (Date.now() > deadline) break;
     const n = item.data();
     // Exclude notifications from other features or untrusted client-created entries.
-    if (n.entityType !== 'work_arrangement' || !n.createdAt) continue;
-    const sub = (await db.collection('push_subscriptions').doc(n.userId).get()).data();
-    if (!sub?.endpoint || !sub.auth || !sub.p256dh) { await item.ref.update({ pushPending: false, pushDelivery: 'no_subscription' }); continue; }
-    try {
-      await webpush.sendNotification({ endpoint: sub.endpoint, keys: { auth: sub.auth, p256dh: sub.p256dh } }, JSON.stringify({ title: n.title, body: n.body, tag: item.id }), { timeout: 3000 });
-      await item.ref.update({ pushPending: false, pushDelivery: 'sent' }); sent++;
-    } catch (e) {
-      if ([404, 410].includes(e.statusCode)) await item.ref.update({ pushPending: false, pushDelivery: 'expired_subscription' });
-      else await item.ref.update({ pushAttempts: (n.pushAttempts || 0) + 1, pushPending: (n.pushAttempts || 0) < 4, pushDelivery: 'retry' });
-    }
+    if (!['work_arrangement', 'leave_request'].includes(n.entityType) || !n.createdAt) continue;
+    const result = await require('./push-devices.cjs').deliver(db, webpush, n.userId, { title: n.title, body: n.body, tag: item.id });
+    const attempts = (n.pushAttempts || 0) + 1;
+    await item.ref.update({ pushAttempts: attempts, pushPending: result.retry && attempts < 5,
+      pushDelivery: result.retry ? 'retry' : result.sent ? 'sent' : 'no_subscription' });
+    sent += result.sent;
   }
   return { configured: true, sent };
 }

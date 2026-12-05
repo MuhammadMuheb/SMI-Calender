@@ -15,6 +15,7 @@ export interface StaffUser {
     createdAt: string; // ISO date
     updatedAt: string; // ISO date
     vacationOverride?: number | null;
+    vacationOverrideAt?: string | null;
     regularOverride?: number | null;
     jobRole?: string[];
     /** Derived from current job-role assignments, never an access permission. */

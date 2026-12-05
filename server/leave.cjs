@@ -25,12 +25,12 @@ function staffingError(date, userId, leaveType, rules, assignments, leaves, acti
   }
   return null;
 }
-async function getStaffingError(tx, db, leave, greenOnly = false) {
+async function getStaffingError(tx, db, leave, greenOnly = false, excludeId) {
   const [rules, assignments, leaves, users] = await Promise.all([
     tx.get(db.collection('staffing_rules')), tx.get(db.collection('role_assignments')),
     tx.get(db.collection('leave_requests').where('date', '==', leave.date)), tx.get(db.collection('users').where('isActive', '==', true)),
   ]);
-  return staffingError(leave.date, leave.userId, leave.leaveType, rules.docs.map(d => d.data()), assignments.docs.map(d => d.data()), leaves.docs.map(d => d.data()), new Set(users.docs.map(d => d.id)), greenOnly);
+  return staffingError(leave.date, leave.userId, leave.leaveType, rules.docs.map(d => d.data()), assignments.docs.map(d => d.data()), leaves.docs.filter(d => d.id !== excludeId).map(d => d.data()), new Set(users.docs.map(d => d.id)), greenOnly);
 }
 async function validateStaffing(tx, db, leave, greenOnly = false) {
   const error = await getStaffingError(tx, db, leave, greenOnly);
@@ -40,16 +40,20 @@ async function validateStaffing(tx, db, leave, greenOnly = false) {
 // Read replacement documents before any transaction writes. Auto approvals must
 // perform the same move/allowance replacement as a manager's approval.
 async function approvalReplacements(tx, db, leave, id) {
+  if (leave.leaveType !== 'regular_day_off') return [];
   const mine = await tx.get(db.collection('leave_requests').where('userId', '==', leave.userId));
   const moveFrom = /(?:^|[| ]+)move_from:([^ |]+)/.exec(leave.staffNote || '')?.[1];
   if (moveFrom) {
     const source = mine.docs.find(d => d.id === moveFrom);
-    if (!source || source.data().status !== 'approved') fail('The original day off is no longer available', 409);
+    if (!source || source.data().status !== 'approved' || !['regular_day_off', 'auto_assigned'].includes(source.data().leaveType) || source.data().date === leave.date) fail('The original day off is no longer available', 409);
     return [source.ref];
   }
   const approved = mine.docs.filter(d => d.id !== id && d.data().status === 'approved' && d.data().date?.startsWith(leave.date.slice(0, 7)));
-  if (approved.length < 6) return [];
-  const automatic = approved.filter(d => d.data().leaveType === 'auto_assigned').sort((a, b) => String(a.data().createdAt).localeCompare(String(b.data().createdAt)));
+  const user = (await tx.get(db.collection('users').doc(leave.userId))).data();
+  const month = leave.date.slice(0, 7);
+  const dates = countedMonthDates(month, approved.map(d => d.data()));
+  if (dates.has(leave.date) || dates.size < monthlyAllowance(user)) return [];
+  const automatic = approved.filter(d => d.data().leaveType === 'auto_assigned' && d.data().date !== firstSundayOf(month)).sort((a, b) => String(a.data().createdAt).localeCompare(String(b.data().createdAt)));
   return automatic.length ? [automatic[automatic.length - 1].ref] : [];
 }
 // Leave types that use the monthly regular day-off allowance.
@@ -104,8 +108,23 @@ async function validateMonthlyAllowance(tx, db, leave, options = {}) {
   }
 }
 
+function validateVacation(user, existing, dates, ignoreIds = []) {
+  if (!dates.length) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const monthIndex = date => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+  const hasOverride = Number.isFinite(user.vacationOverride) && user.vacationOverride >= 0;
+  const since = String((hasOverride ? user.vacationOverrideAt : user.createdAt) || today);
+  const used = existing.filter(d => !ignoreIds.includes(d.id) && d.leaveType === 'paid_vacation' && ['approved', 'pending'].includes(d.status)).length;
+  const ordered = [...dates].sort();
+  for (const [i, date] of ordered.entries()) {
+    const through = date > today ? date : today;
+    const total = (hasOverride ? user.vacationOverride : 0) + 2 * Math.max(0, monthIndex(through) - monthIndex(since));
+    if (!Number.isFinite(total) || used + i + 1 > total) fail('Insufficient paid vacation available for ' + date, 409);
+  }
+}
+
 module.exports = {
   isExecutive, validateExecutiveLeave,
   fail, staffingError, getStaffingError, validateStaffing, approvalReplacements,
-  COUNTED_TYPES, firstSundayOf, countedMonthDates, monthlyAllowance, monthLabel, validateMonthlyAllowance,
+  validateVacation, COUNTED_TYPES, firstSundayOf, countedMonthDates, monthlyAllowance, monthLabel, validateMonthlyAllowance,
 };

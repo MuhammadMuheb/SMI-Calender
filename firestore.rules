@@ -17,17 +17,22 @@ service cloud.firestore {
       // Roles and credentials are changed exclusively by the authenticated server.
       allow update: if member() && request.auth.uid == id && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lang']) && request.resource.data.lang in ['en', 'it'];
     }
+    match /calendar_changes/{id} { allow read: if member(); }
+    match /team_leave/{id} { allow read: if member(); }
+    match /leave_allowances/{id} { allow read: if manager() || (member() && role() == 'spectator'); }
+    match /team_attendance/{id} { allow read: if manager() || (member() && role() == 'spectator'); }
+    match /attendance_presence/{id} { allow read: if member(); }
     match /leave_requests/{id} {
-      allow read: if member();
+      allow read: if manager() || owner(resource.data.userId);
       allow create, update: if false; // Validated by the leave API, including staffing and approvals.
-      allow delete: if admin();
+      allow delete: if false;
     }
     match /swaps/{id} {
       allow read: if member();
       allow write: if false; // Server transaction transfers the original leave.
     }
     match /check_ins/{id} {
-      allow read: if member();
+      allow read: if manager() || owner(resource.data.userId);
       allow write: if false; // Server validates approved mode, location, timestamps and concurrent sessions.
     }
     match /work_calendar/{id} {
@@ -49,7 +54,7 @@ service cloud.firestore {
       allow delete: if member() && (resource.data.userId == request.auth.uid || admin());
     }
     match /push_subscriptions/{id} {
-      allow read, write: if owner(id);
+      allow read, write: if false;
     }
     match /audit_log/{id} {
       allow read: if manager();

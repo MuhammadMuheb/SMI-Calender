@@ -1,3 +1,4 @@
+const { publishAttendance } = require('./team-calendar.cjs');
 const TIME_ZONE = 'Europe/Rome';
 function localParts(instant) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(instant).map(x => [x.type, x.value]));
@@ -50,6 +51,7 @@ async function runAttendance(db, now = new Date()) {
         const current = (await tx.get(snap.ref)).data();
         if (!current || current.checkOutAt) return;
         const end = new Date(Math.max(Date.parse(current.checkInAt), shift.end.getTime())).toISOString();
+        publishAttendance(tx, db, snap.id, { ...current, checkOutAt: end, autoCheckedOut: true });
         tx.update(snap.ref, { checkOutAt: end, autoCheckedOut: true, updatedAt: now.toISOString() });
         tx.create(db.collection('audit_log').doc(), { actorId: 'system', actorName: 'System', action: 'auto_checkout', entityType: 'check_in', entityId: snap.id, description: 'Closed missing checkout for ' + (c.userName || c.userId), createdAt: now.toISOString() });
       });

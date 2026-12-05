@@ -1,8 +1,9 @@
+const { publishLeave } = require('../server/team-calendar.cjs');
 const { services, requireUser } = require('../server/firebase.cjs');
 const {
   fail, getStaffingError, validateStaffing, approvalReplacements, validateMonthlyAllowance,
   countedMonthDates, monthlyAllowance, monthLabel,
-  isExecutive, validateExecutiveLeave,
+  isExecutive, validateExecutiveLeave, validateVacation,
 } = require('../server/leave.cjs');
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST required' });
@@ -69,9 +70,10 @@ module.exports = async (req, res) => {
           assigned.push(u);
         }
         const specialRef = db.collection('special_days').doc();
-        tx.create(specialRef, { id: specialRef.id, name, date, consumesBalance, appliesToAll: true, appliesTo: [], createdBy: actor.id, createdAt: now });
+        tx.create(specialRef, { id: specialRef.id, name, date, consumesBalance, appliesToAll: false, appliesTo: assigned.map(u => u.id), createdBy: actor.id, createdAt: now });
         for (const u of assigned) {
           const leaveRef = db.collection('leave_requests').doc();
+          publishLeave(tx, db, leaveRef.id, { userId: u.id, date, leaveType, status: 'approved' });
           tx.create(leaveRef, { userId: u.id, userRef: { id: u.id, displayName: u.displayName, role: u.role },
             date, leaveType, status: 'approved', staffNote: name,
             approverNote: 'Everyone off: ' + name, decidedBy: actorRef, decidedAt: now,
@@ -100,49 +102,7 @@ module.exports = async (req, res) => {
       let result;
       let cancelledIds = [];
       if (action === 'create') {
-        if (typeof data.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || !Number.isFinite(Date.parse(data.date))) fail('Invalid date');
-        if (!['regular_day_off', 'paid_vacation', 'sick_day', 'auto_assigned', 'auto_sunday', 'special_day'].includes(data.leaveType)) fail('Invalid leave type');
-        if (actor.id !== data.userId && !isAdmin) fail('You can only request your own leave', 403);
-        if (!isAdmin && !['regular_day_off', 'paid_vacation', 'sick_day'].includes(data.leaveType)) fail('Administrator required', 403);
-        const target = (await tx.get(db.collection('users').doc(data.userId))).data();
-        if (!target?.isActive) fail('User not found', 404);
-        await validateExecutiveLeave(tx, db, data);
-        const sameDate = await tx.get(db.collection('leave_requests').where('date', '==', data.date));
-        if (sameDate.docs.some(d => d.data().userId === data.userId && ['pending', 'approved'].includes(d.data().status))) fail('A request already exists for this date', 409);
-        // Serialize approvals on a date, including when there are no leaves yet.
-        const dayLock = db.collection('leave_day_locks').doc(data.date);
-        await tx.get(dayLock);
-        const settings = (await tx.get(settingsRef)).data();
-        if (!isAdmin || await isExecutive(tx, db, data.userId)) await validateStaffing(tx, db, data);
-        const directApproval = isAdmin && data.status === 'approved';
-        const autoApproved = !directApproval && settings?.autoApprove === true
-          && ['regular_day_off', 'paid_vacation', 'sick_day'].includes(data.leaveType)
-          && !(await getStaffingError(tx, db, data, true));
-        const status = directApproval || autoApproved ? 'approved' : 'pending';
-        const toCancel = autoApproved ? await approvalReplacements(tx, db, data, ref.id) : [];
-        cancelledIds = toCancel.map(source => source.id);
-        // Staff can't book past the allowance even with pending requests; an
-        // approval (direct or automatic) is checked against approved days.
-        await validateMonthlyAllowance(tx, db, { ...data, userId: data.userId }, {
-          includePending: status !== 'approved', ignoreIds: cancelledIds,
-        });
-        const decisionActor = autoApproved ? { id: 'system', displayName: 'Auto Approve', role: 'super_admin' } : actorRef;
-        result = { userId: data.userId, userRef: { id: data.userId, displayName: target.displayName, role: target.role },
-          date: data.date, leaveType: data.leaveType, status, staffNote: String(data.staffNote || '').slice(0, 4000),
-          approverNote: autoApproved ? 'Automatically approved: enough staffing cover.' : isAdmin ? String(data.approverNote || '') : '', decidedBy: status === 'approved' ? decisionActor : null,
-          decidedAt: status === 'approved' ? now : null, isOverridden: false, overriddenBy: null, overriddenAt: null, createdAt: now, updatedAt: now };
-        for (const source of toCancel) tx.update(source, { status: 'cancelled', updatedAt: now, replacedBy: ref.id });
-        if (status === 'approved') tx.set(dayLock, { updatedAt: now, requestId: ref.id });
-        tx.create(ref, result);
-        if (autoApproved) {
-          tx.create(db.collection('notifications').doc(), { userId: data.userId, type: 'leave_approved',
-            title: 'Leave automatically approved', body: 'Your request for ' + data.date + ' was automatically approved because there is enough staffing cover.',
-            isRead: false, confirmStatus: 'pending', rejectReason: '', entityType: 'leave_request', entityId: ref.id, createdAt: now });
-          tx.create(db.collection('audit_log').doc(), { actorId: 'system', actorName: 'Auto Approve', action: 'leave_approved',
-            entityType: 'leave_request', entityId: ref.id, description: 'Automatically approved ' + target.displayName + "'s leave on " + data.date + ' after checking staffing', createdAt: now });
-        }
-        description = actor.displayName + ' requested ' + data.leaveType + ' for ' + target.displayName + ' on ' + data.date;
-        auditAction = 'leave_requested';
+        return createRequests(tx, db, actor, data, settingsRef, ref);
       } else {
         const old = (await tx.get(ref)).data();
         if (!old) fail('Request not found', 404);
@@ -171,6 +131,18 @@ module.exports = async (req, res) => {
         if (status === 'approved' && old.status !== 'approved') {
           await validateMonthlyAllowance(tx, db, old, { ignoreIds: [id, ...cancelledIds] });
         }
+        if (old.leaveType === 'paid_vacation' && ['pending', 'approved'].includes(status) && status !== old.status) {
+          const lock = db.collection('leave_user_locks').doc(old.userId);
+          await tx.get(lock);
+          const mine = await tx.get(db.collection('leave_requests').where('userId', '==', old.userId));
+          const reservations = mine.docs.map(d => ({ ...d.data(), id: d.id }));
+          // An existing pending request already reserved a day. Recheck the approved balance
+          // for legacy overbooking or a subsequent change to the employee's allowance.
+          validateVacation(target, old.status === 'pending' ? reservations.filter(l => l.status === 'approved') : reservations, [old.date], [id]);
+          tx.set(lock, { updatedAt: now });
+        }
+        for (const source of toCancel) publishLeave(tx, db, source.id, { status: 'cancelled' });
+        publishLeave(tx, db, id, { ...old, status });
         for (const source of toCancel) tx.update(source, { status: 'cancelled', updatedAt: now, replacedBy: id });
         if (dayLock) tx.set(dayLock, { updatedAt: now, requestId: ref.id });
         tx.update(ref, patch);
@@ -181,6 +153,86 @@ module.exports = async (req, res) => {
       tx.create(db.collection('audit_log').doc(), { actorId: actor.id, actorName: actor.displayName, action: auditAction, entityType: 'leave_request', entityId: ref.id, description, createdAt: now });
       return { request: { ...result, id: ref.id }, cancelledIds };
     });
+    if (saved.queuedPush && process.env.VAPID_PRIVATE_KEY) {
+      try { await require('../server/work-push.cjs').flushWorkPush(db); } catch { /* Scheduler retries committed notifications. */ }
+    }
     res.status(200).json({ id: ref.id, ...saved });
   } catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : 'Unable to save request' }); }
 };
+
+async function createRequests(tx, db, actor, data, settingsRef, firstRef) {
+  const { userId, leaveType } = data;
+  const admin = actor.role === 'super_admin';
+  if (!admin && actor.id !== userId) fail('You can only request your own leave', 403);
+  if (!['regular_day_off', 'paid_vacation', 'sick_day', ...(admin ? ['auto_assigned', 'auto_sunday', 'special_day'] : [])].includes(leaveType)) fail('Invalid leave type', 403);
+  const dates = data.dates ?? [data.date];
+  if (!Array.isArray(dates) || !dates.length || dates.length > 30 || dates.length !== new Set(dates).size ||
+      dates.some(d => typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(Date.parse(d)) || new Date(d).toISOString().slice(0,10) !== d)) fail('Invalid leave dates');
+  if (dates.length > 1 && leaveType !== 'paid_vacation') fail('Only vacation supports a range');
+  const replace = data.replaceExisting === true;
+  if (replace && (!admin || data.status !== 'approved' || dates.length !== 1)) fail('Administrator required for replacement', 403);
+  const lock = db.collection('leave_user_locks').doc(userId);
+  const [profile, mine, settings, activeUsers] = await Promise.all([
+    tx.get(db.collection('users').doc(userId)), tx.get(db.collection('leave_requests').where('userId', '==', userId)),
+    tx.get(settingsRef), tx.get(db.collection('users').where('isActive', '==', true)), tx.get(lock),
+  ]);
+  const user = profile.data();
+  if (!user?.isActive) fail('User not found', 404);
+  const existing = mine.docs.map(d => ({ ...d.data(), id: d.id }));
+  const activeOnDates = existing.filter(l => dates.includes(l.date) && ['approved', 'pending'].includes(l.status));
+  if (activeOnDates.length && !replace) fail('A request already exists for this date', 409);
+  const cancelledIds = new Set(activeOnDates.map(l => l.id));
+  if (leaveType === 'paid_vacation') validateVacation(user, existing, dates, [...cancelledIds]);
+  const executive = await isExecutive(tx, db, userId);
+  const now = new Date().toISOString();
+  const actorRef = { id: actor.id, displayName: actor.displayName, role: actor.role };
+  const requests = [];
+  const locks = [];
+  for (const date of dates) {
+    const leave = { userId, leaveType, date, staffNote: String(data.staffNote || '').slice(0, 4000) };
+    const ref = requests.length ? db.collection('leave_requests').doc() : firstRef;
+    if (executive) await validateExecutiveLeave(tx, db, leave);
+    const dayLock = db.collection('leave_day_locks').doc(date);
+    await tx.get(dayLock);
+    if (!admin || executive) await validateStaffing(tx, db, leave);
+    const direct = admin && data.status === 'approved';
+    const auto = !direct && settings.data()?.autoApprove === true && ['regular_day_off','paid_vacation','sick_day'].includes(leaveType) && !(await getStaffingError(tx, db, leave, true));
+    const status = direct || auto ? 'approved' : 'pending';
+    const move = /(?:^|[| ]+)move_from:([^ |]+)/.exec(leave.staffNote)?.[1];
+    const replacements = auto || move ? await approvalReplacements(tx, db, leave, ref.id) : [];
+    if (move && existing.some(l => l.status === 'pending' && l.staffNote?.endsWith('move_from:' + move))) fail('A move is already pending for that day', 409);
+    await validateMonthlyAllowance(tx, db, leave, { includePending: status === 'pending', ignoreIds: [...cancelledIds, ...replacements.map(r => r.id)] });
+    if (status === 'approved') {
+      locks.push(dayLock);
+      for (const source of replacements) cancelledIds.add(source.id);
+    }
+    requests.push({ ...leave, id: ref.id, userRef: { id: userId, displayName: user.displayName, role: user.role }, status,
+      approverNote: auto ? 'Automatically approved: enough staffing cover.' : direct ? String(data.approverNote || '') : '',
+      decidedBy: auto ? { id: 'system', displayName: 'Auto Approve', role: 'super_admin' } : direct ? actorRef : null,
+      decidedAt: status === 'approved' ? now : null, isOverridden: false, overriddenBy: null, overriddenAt: null, createdAt: now, updatedAt: now });
+  }
+  tx.set(lock, { updatedAt: now });
+  for (const ref of locks) tx.set(ref, { updatedAt: now, requestId: firstRef.id });
+  for (const id of cancelledIds) {
+    tx.update(db.collection('leave_requests').doc(id), { status: 'cancelled', updatedAt: now, replacedBy: firstRef.id });
+    publishLeave(tx, db, id, { status: 'cancelled' });
+  }
+  for (const request of requests) {
+    const { id, ...record } = request;
+    tx.create(db.collection('leave_requests').doc(id), record);
+    publishLeave(tx, db, id, record);
+    tx.create(db.collection('audit_log').doc(), { actorId: actor.id, actorName: actor.displayName, action: 'leave_requested', entityType: 'leave_request', entityId: id, description: actor.displayName + ' requested ' + leaveType + ' for ' + user.displayName + ' on ' + record.date, createdAt: now });
+    if (record.decidedBy?.id === 'system') {
+      tx.create(db.collection('notifications').doc(), { userId, type: 'leave_approved', title: 'Leave automatically approved', body: 'Your leave on ' + record.date + ' was automatically approved.', isRead: false, confirmStatus: 'pending', entityType: 'leave_request', entityId: id, createdAt: now });
+      tx.create(db.collection('audit_log').doc(), { actorId: 'system', actorName: 'Auto Approve', action: 'leave_approved', entityType: 'leave_request', entityId: id, description: 'Automatically approved ' + user.displayName + "'s leave on " + record.date, createdAt: now });
+    }
+  }
+  const pending = requests.filter(l => l.status === 'pending');
+  if (pending.length) for (const approver of activeUsers.docs) {
+    if (approver.id === userId || !(approver.data().role === 'super_admin' || user.role === 'staff' && approver.data().role === 'manager')) continue;
+    tx.create(db.collection('notifications').doc(), { userId: approver.id, type: 'new_request_pending', title: 'Leave request awaiting review',
+      body: user.displayName + ' requested ' + leaveType.replaceAll('_', ' ') + ' for ' + pending.map(l => l.date).join(', ') + '.',
+      entityType: 'leave_request', entityId: pending[0].id, isRead: false, confirmStatus: 'pending', createdAt: now, pushPending: true });
+  }
+  return { request: requests[0], requests, cancelledIds: [...cancelledIds], queuedPush: !!pending.length };
+}

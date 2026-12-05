@@ -24,7 +24,7 @@ export function WorkAttendanceReport() {
   const validRange = start && end && start <= end && Date.parse(end) - Date.parse(start) <= 92 * 86400000;
   useEffect(() => {
     if (!validRange) return;
-    return onSnapshot(query(collection(db, 'check_ins'), where('checkInAt', '>=', addDays(start, -1) + 'T00:00:00.000Z'), where('checkInAt', '<=', addDays(end, 2) + 'T00:00:00.000Z')),
+    return onSnapshot(query(collection(db, 'team_attendance'), where('checkInAt', '>=', addDays(start, -1) + 'T00:00:00.000Z'), where('checkInAt', '<=', addDays(end, 2) + 'T00:00:00.000Z')),
       snap => { setChecks(snap.docs.map(d => ({ ...d.data(), id: d.id })) as ReportCheck[]); setError(''); }, () => setError('Unable to load attendance report'));
   }, [start, end, validRange]);
   const report = useMemo(() => {

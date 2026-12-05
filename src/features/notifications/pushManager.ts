@@ -1,6 +1,5 @@
 import { auth } from '@/lib/firebase';
-import { setDoc, doc, collection } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { serverApi } from '@/lib/serverApi';
 
 // Must match the VAPID_PUBLIC_KEY configured for /api/send-push on the server.
 const VAPID_PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY?.startsWith('B')
@@ -61,7 +60,8 @@ export async function subscribeToPush(userId: string): Promise<{ ok: boolean; er
         userId,
         createdAt: new Date().toISOString(),
       };
-      await setDoc(doc(collection(db, 'push_subscriptions'), userId), subscriptionData);
+      if (auth.currentUser?.uid !== userId) return { ok: false, error: 'Account changed' };
+      await serverApi('send-push', { action: 'subscribe', subscription: subscriptionData });
     } catch (firestoreErr) {
       console.error('Failed to save subscription to Firestore:', firestoreErr);
       return { ok: false, error: 'Failed to save subscription' };
@@ -81,8 +81,18 @@ export async function sendPushToUser(userId: string, title: string, body: string
       body: JSON.stringify({ userId, title, body, tag }),
     });
     if (!res.ok) return { ok: false, error: `API error: ${res.status}` };
-    return { ok: true };
+    const result = await res.json();
+    return result.sent > 0 ? { ok: true } : { ok: false, error: 'No device received this notification. Enable notifications on this device and retry.' };
   } catch (err) {
     return { ok: false, error: `${(err as Error).message}` };
   }
+}
+
+export async function detachPushDevice() {
+  if (!('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.getRegistration();
+  const subscription = await registration?.pushManager?.getSubscription();
+  if (!subscription) return;
+  try { await serverApi('send-push', { action: 'unsubscribe', subscription: { endpoint: subscription.endpoint } }, 5000); }
+  finally { await subscription.unsubscribe(); }
 }

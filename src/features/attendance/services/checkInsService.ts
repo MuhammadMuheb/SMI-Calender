@@ -19,6 +19,7 @@ export interface CheckInData {
   checkOutLat?: number;
   checkOutLng?: number;
   autoCheckedOut?: boolean;
+  dailyBreakMinutes?: number;
   workDate?: string;
   timezone?: string;
   scheduledStart?: string;
@@ -48,7 +49,7 @@ export function localMonthRange(year: number, month: number): [string, string] {
 /** All check-ins with `checkInAt` in [startIso, endIso], newest first. Throws on failure. */
 export async function fetchCheckInsBetween(startIso: string, endIso: string): Promise<CheckInData[]> {
   const q = query(
-    collection(db, 'check_ins'),
+    collection(db, 'team_attendance'),
     where('checkInAt', '>=', startIso),
     where('checkInAt', '<=', endIso),
     orderBy('checkInAt', 'desc')
@@ -90,7 +91,7 @@ export async function fetchRecentCheckIns(days = 7) {
     const sinceStr = since.toISOString();
 
     const q = query(
-      collection(db, 'check_ins'),
+      collection(db, 'attendance_presence'),
       where('checkInAt', '>=', sinceStr),
       orderBy('checkInAt', 'desc'),
       limit(500)

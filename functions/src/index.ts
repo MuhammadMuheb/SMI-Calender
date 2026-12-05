@@ -1,3 +1,4 @@
+import { getAuth } from 'firebase-admin/auth';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
@@ -23,5 +24,13 @@ initializeApp();
 export const attendanceScheduler = onSchedule({ schedule: 'every 30 minutes', timeZone: 'Europe/Rome', region: 'us-central1' }, async () => {
   const runtimePath = './attendance.cjs';
   const runtime = await import(runtimePath) as { runAttendance: (db: Firestore) => Promise<unknown> };
-  await runtime.runAttendance(getFirestore());
+  const db = getFirestore();
+  const pending = await db.collection('user_deletions').limit(10).get();
+  const deletionPath = './user-deletion.cjs';
+  const { finishDeletion } = await import(deletionPath);
+  for (const job of pending.docs) {
+    try { await finishDeletion(db, getAuth(), job.ref); }
+    catch { console.error('An account deletion is pending retry', job.id); }
+  }
+  await runtime.runAttendance(db);
 });

@@ -13,11 +13,8 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'You cannot remove your own administrator access' });
     }
     if (action === 'delete') {
-      await db.runTransaction(async tx => {
-        tx.delete(ref);
-        tx.delete(db.collection('user_credentials').doc(id));
-      });
-      try { await auth.deleteUser(id); } catch (error) { if (error.code !== 'auth/user-not-found') throw error; }
+      await require('../server/user-deletion.cjs').startDeletion(db, auth, id, actor);
+      return res.status(200).json({ id });
     } else {
       const allowed = ['displayName', 'role', 'isActive', 'vacationOverride', 'vacationOverrideAt', 'regularOverride', 'jobRole'];
       const data = Object.fromEntries(Object.entries(updates).filter(([key]) => allowed.includes(key)));
@@ -35,6 +32,7 @@ module.exports = async (req, res) => {
           tx.create(ref, { ...data, id, username, jobRole: [], isActive: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
         } else {
           if (!current.exists) throw Object.assign(new Error('User not found'), { status: 404 });
+          if (current.data().deletionPending) throw Object.assign(new Error('Deletion in progress'), { status: 409 });
           tx.update(ref, { ...data, updatedAt: new Date().toISOString() });
         }
         if (pinHash) tx.set(db.collection('user_credentials').doc(id), { pinHash });

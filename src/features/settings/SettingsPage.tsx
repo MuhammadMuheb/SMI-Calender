@@ -33,7 +33,7 @@ const PUSH_STATUS_TEXT: Record<PushStatus, string> = {
 function detectPushStatus(): PushStatus {
   if (!('Notification' in window)) return 'unsupported';
   if (!('PushManager' in window)) return 'need_pwa';
-  if (Notification.permission === 'granted') return 'enabled';
+  if (Notification.permission === 'granted') return 'not_enabled';
   if (Notification.permission === 'denied') return 'denied';
   return 'not_enabled';
 }

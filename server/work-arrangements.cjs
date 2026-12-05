@@ -1,3 +1,4 @@
+const { publishAttendance } = require('./team-calendar.cjs');
 const { randomUUID } = require('node:crypto');
 const domain = () => import('../shared/work-arrangements.mjs');
 const rows = snap => snap.docs.map(d => ({ ...d.data(), id: d.id }));
@@ -42,6 +43,7 @@ async function mutate(db, actor, body, now = new Date()) {
       if (expectedVersion !== old.version) d.fail('Policy changed. Reload before saving.', 409);
       const saved = { ...value, version: old.version + 1, updatedAt: now.toISOString(), updatedBy: actor.id };
       tx.set(policyRef, saved);
+      tx.set(db.collection('calendar_changes').doc('work'), { updatedAt: saved.updatedAt });
       tx.create(db.collection('audit_log').doc(), { actorId: actor.id, actorName: actor.displayName, action: 'work_policy_updated', entityType: 'work_policy', entityId: 'global', description: 'Updated work arrangement policy', before: old, after: saved, createdAt: now.toISOString() });
       return { policy: saved };
     });
@@ -93,7 +95,9 @@ async function mutate(db, actor, body, now = new Date()) {
     const children = mine.filter(a => a.parentId === ref.id && ['pending', 'approved'].includes(a.status));
     if (['cancel', 'revoke'].includes(action) && children.length) d.fail('Cancel or revoke the dated changes first', 409);
     tx.set(ref, saved);
+    tx.set(db.collection('calendar_changes').doc('work'), { updatedAt: saved.updatedAt });
     for (const check of openChecks) {
+      publishAttendance(tx, db, check.id, { ...check, checkOutAt: now.toISOString() });
       tx.update(db.collection('check_ins').doc(check.id), { checkOutAt: now.toISOString(), updatedAt: now.toISOString(), arrangementEnded: true });
       tx.create(db.collection('audit_log').doc(), { actorId: actor.id, actorName: actor.displayName, action: 'attendance_arrangement_ended', entityType: 'check_in', entityId: check.id,
         description: 'Closed attendance segment when work arrangement was ' + status, createdAt: now.toISOString() });
@@ -123,7 +127,8 @@ async function read(db, actor, body) {
   const all = actor.role === 'super_admin' || actor.role === 'manager';
   const arrangements = rows(await (all ? db.collection('work_arrangements') : db.collection('work_arrangements').where('userId', '==', actor.id)).get());
   const users = rows(await db.collection('users').get());
-  const context = await loadContext(db);
+  const [assignments, roles] = await Promise.all(['role_assignments', 'jobRoles'].map(async name => rows(await db.collection(name).get())));
+  const context = { assignments, roles };
   const teamPolicy = { ...d.DEFAULT_POLICY, employees: {} };
   for (const user of users) {
     const p = d.effectivePolicy(rolePolicy(policy, context, user.id), user.id);

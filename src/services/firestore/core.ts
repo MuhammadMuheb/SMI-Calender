@@ -2,7 +2,7 @@ import { validateLeaveRequests } from '@/utils/dataValidation';
 import { serverApi } from '@/lib/serverApi';
 import { auth } from '@/lib/firebase';
 import type { LeaveRequest } from '@/models/leave';
-import { getFirestore, collection, getDocs, addDoc, writeBatch, doc, setDoc, onSnapshot, query, orderBy } from 'firebase/firestore';
+import { getFirestore, collection, getDocs, addDoc, writeBatch, doc, onSnapshot, query, where, orderBy } from 'firebase/firestore';
 import type { TourAssignment } from '@/models/tourAssignment';
 import type { Schedule } from '@/models/schedule';
 
@@ -151,22 +151,22 @@ export function rejectLeaveRequest(id: string, _actor: DecisionActor, note = '')
  * Listen to leave requests changes
  */
 export function listenLeaveRequests(
+  user: { id: string; role: string },
   callback: (requests: LeaveRequest[]) => void,
   onError?: (error: Error) => void,
 ) {
-  try {
-    const q = query(collection(db, 'leave_requests'), orderBy('createdAt', 'desc'));
-    return onSnapshot(q, (snapshot) => {
-      const requests = validateLeaveRequests(snapshot.docs.map(d => ({ ...d.data(), id: d.id })));
-      callback(requests);
-    }, (error) => {
-      console.error('Leave request listener error:', error);
-      onError?.(error);
-    });
-  } catch (error) {
-    console.error('Error listening to leave requests:', error);
-    return () => {};
-  }
+  const privateRows = collection(db, 'leave_requests');
+  const teamRows = collection(db, 'team_leave');
+  const sources = user.role === 'manager' || user.role === 'super_admin' ? [privateRows]
+    : user.role === 'spectator' ? [collection(db, 'leave_allowances')] : [teamRows, query(privateRows, where('userId', '==', user.id))];
+  const latest = new Map<number, LeaveRequest[]>();
+  const stops = sources.map((source, index) => onSnapshot(source, snapshot => {
+    latest.set(index, validateLeaveRequests(snapshot.docs.map(d => ({ ...d.data(), id: d.id }))));
+    if (latest.size !== sources.length) return;
+    const grouped = sources.flatMap((_, i) => latest.get(i) || []);
+    callback([...new Map(grouped.map(row => [row.id, row])).values()].sort((a,b) => b.createdAt.localeCompare(a.createdAt)));
+  }, onError));
+  return () => stops.forEach(stop => stop());
 }
 
 /**
@@ -182,22 +182,5 @@ export async function insertNotification(notification: Record<string, unknown>):
   } catch (error) {
     console.error('Error inserting notification:', error);
     throw error;
-  }
-}
-
-/**
- * Save push subscription
- */
-export async function savePushSubscription(userId: string, subscription: Record<string, unknown>): Promise<void> {
-  try {
-    const docRef = doc(db, 'push_subscriptions', userId);
-    await setDoc(docRef, {
-      userId,
-      ...subscription,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }, { merge: true });
-  } catch (error) {
-    console.error('Error saving push subscription:', error);
   }
 }

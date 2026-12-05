@@ -1,5 +1,6 @@
+const { publishLeave } = require('../server/team-calendar.cjs');
 const { services, requireUser } = require('../server/firebase.cjs');
-const { fail, validateExecutiveLeave } = require('../server/leave.cjs');
+const { fail, validateExecutiveLeave, validateMonthlyAllowance, getStaffingError } = require('../server/leave.cjs');
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST required' });
   try {
@@ -36,9 +37,22 @@ module.exports = async (req, res) => {
           if (!source || source.status !== 'approved' || source.userId !== old.proposerId || source.date !== old.date) fail('The original day off has changed', 409);
           if (sameDate.docs.some(d => d.data().userId === actor.id && ['pending', 'approved'].includes(d.data().status))) fail('You already have leave on this day', 409);
           await validateExecutiveLeave(tx, db, { userId: actor.id, date: old.date, leaveType: 'regular_day_off' });
+          const transferred = { ...source, userId: actor.id, userRef: { id: actor.id, displayName: actor.displayName, role: actor.role }, staffNote: 'Day off transferred by swap', createdAt: now, updatedAt: now, swapId: ref.id };
+          const lock = db.collection('leave_user_locks').doc(actor.id);
+          await tx.get(lock);
+          const dayLock = db.collection('leave_day_locks').doc(old.date);
+          await tx.get(dayLock);
+          await validateMonthlyAllowance(tx, db, transferred, { includePending: true });
+          const shortage = await getStaffingError(tx, db, transferred, false, sourceRef.id);
+          if (shortage) fail(shortage, 409);
+          tx.set(lock, { updatedAt: now });
+          tx.set(dayLock, { updatedAt: now });
           // A swap transfers the day off: the proposer works, the recipient is off.
           tx.update(sourceRef, { status: 'cancelled', updatedAt: now, swappedTo: actor.id });
-          tx.create(db.collection('leave_requests').doc(), { ...source, userId: actor.id, userRef: { id: actor.id, displayName: actor.displayName, role: actor.role }, staffNote: 'Day off transferred by swap', createdAt: now, updatedAt: now, swapId: ref.id });
+          const dest = db.collection('leave_requests').doc();
+          tx.create(dest, transferred);
+          publishLeave(tx, db, dest.id, transferred);
+          publishLeave(tx, db, sourceRef.id, { status: 'cancelled' });
         }
         tx.update(ref, { status: action === 'accept' ? 'accepted' : 'declined', resolvedAt: now });
       }

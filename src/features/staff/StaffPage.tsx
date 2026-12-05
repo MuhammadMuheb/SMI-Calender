@@ -23,6 +23,7 @@ import { todayStr, formatDateLocal } from '@/utils/dateUtils';
 import StaffLeaveDetailModal from '@/features/leave/components/StaffLeaveDetailModal';
 import type { StaffUser } from '@/models/user';
 import { fetchRecentCheckIns } from '@/features/attendance/services/checkInsService';
+import { useWorkArrangements } from '@/features/work-arrangements/WorkArrangementsContext';
 import { getDayOffUsage } from './dayOffUsage';
 
 const ATTENDANCE_WINDOW_DAYS = 30;
@@ -86,13 +87,14 @@ export default function StaffPage({ onBack }: StaffPageProps = {}) {
   const { users, roleAssignments, jobRoles } = useAppData();
   const { requests, getCycleBalance, getUserRequests, getBalance } = useLeave();
   const isDesktop = useIsDesktop();
+  const { slotsFor } = useWorkArrangements();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selectedStaff, setSelectedStaff] = useState<StaffUser | null>(null);
   const selectedBalance = selectedStaff ? getBalance(selectedStaff.id) : null;
 
-  const activeUsers = useMemo(() => users.filter((u) => u.isActive), [users]);
+  const activeUsers = useMemo(() => users.filter((u) => u.isActive && u.role !== 'spectator'), [users]);
   const roleMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const r of jobRoles) map[r.id] = r.name;
@@ -107,9 +109,9 @@ export default function StaffPage({ onBack }: StaffPageProps = {}) {
   const today = todayStr();
   const weekEnd = (() => { const d = new Date(); d.setDate(d.getDate() + 6); return formatDateLocal(d); })();
 
-  const approvedToday = useMemo(
-    () => new Set(requests.filter((r) => r.date === today && r.status === 'approved').map((r) => r.userId)),
-    [requests, today],
+  const offToday = useMemo(
+    () => new Set(activeUsers.filter(u => slotsFor(u.id, today).every(slot => slot.mode === 'off')).map(u => u.id)),
+    [activeUsers, slotsFor, today],
   );
   const approvedThisWeek = useMemo(
     () => requests.filter((r) => r.status === 'approved' && r.date >= today && r.date <= weekEnd),
@@ -125,7 +127,7 @@ export default function StaffPage({ onBack }: StaffPageProps = {}) {
       const bal = getCycleBalance(u.id) ?? { regularDaysAllowed: 0, regularDaysUsed: 0, vacationDaysAllowed: 0, vacationDaysUsed: 0, vacationDaysRemaining: 0 };
       const roles = (roleAssignments ?? []).filter((a) => a?.userId === u.id).map((a) => roleMap[a?.jobRoleId]).filter(Boolean);
       const pendingCount = (getUserRequests(u.id) ?? []).filter((r) => r?.status === 'pending').length;
-      const onLeaveToday = approvedToday.has(u.id);
+      const onLeaveToday = offToday.has(u.id);
 
       const checkInDays = checkInDayCounts[u.id] ?? 0;
       const leaveDaysInWindow = (requests ?? []).filter((r) => {
@@ -138,13 +140,13 @@ export default function StaffPage({ onBack }: StaffPageProps = {}) {
 
       return { user: u, roles, bal, pendingCount, onLeaveToday, attendancePct };
     }).filter((r): r is NonNullable<typeof r> => r !== null);
-  }, [activeUsers, roleAssignments, roleMap, getCycleBalance, getUserRequests, approvedToday, checkInDayCounts, requests, today]);
+  }, [activeUsers, roleAssignments, roleMap, getCycleBalance, getUserRequests, offToday, checkInDayCounts, requests, today]);
 
   const filteredRows = rows
     .filter((r) => (r.user.displayName ?? '').toLowerCase().includes(search.trim().toLowerCase()))
     .filter((r) => statusFilter === 'all' || (statusFilter === 'on_leave' ? r.onLeaveToday : !r.onLeaveToday));
 
-  const workingTodayCount = activeUsers.length - approvedToday.size;
+  const workingTodayCount = activeUsers.length - offToday.size;
   const hasFilters = search.trim() !== '' || statusFilter !== 'all';
 
   const description = [
@@ -185,8 +187,8 @@ export default function StaffPage({ onBack }: StaffPageProps = {}) {
         <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
           <TabsList className="h-10! w-full sm:w-auto">
             <TabsTrigger value="all">All · {rows.length}</TabsTrigger>
-            <TabsTrigger value="active">Working · {rows.length - approvedToday.size}</TabsTrigger>
-            <TabsTrigger value="on_leave">On leave · {approvedToday.size}</TabsTrigger>
+            <TabsTrigger value="active">Working · {rows.length - offToday.size}</TabsTrigger>
+            <TabsTrigger value="on_leave">Off · {offToday.size}</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -318,7 +320,7 @@ function PresenceLabel({ onLeave }: { onLeave: boolean }) {
   return (
     <span className={cn('inline-flex items-center gap-1.5 text-xs', onLeave ? 'text-warning' : 'text-success')}>
       <span aria-hidden="true" className={cn('size-1.5 rounded-full', onLeave ? 'bg-warning' : 'bg-success')} />
-      {onLeave ? 'On leave today' : 'Working today'}
+      {onLeave ? 'Off today' : 'Working today'}
     </span>
   );
 }

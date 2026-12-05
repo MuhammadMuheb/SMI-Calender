@@ -24,6 +24,7 @@ export function validateUser(value: unknown): StaffUser {
     role: role(u.role), isActive: Object.keys(u).length > 0 && u.isActive !== false && u.is_active !== false,
     createdAt: text(u.createdAt ?? u.created_at), updatedAt: text(u.updatedAt ?? u.updated_at),
     vacationOverride: typeof u.vacationOverride === 'number' ? u.vacationOverride : null,
+    vacationOverrideAt: text(u.vacationOverrideAt) || null,
     regularOverride: typeof u.regularOverride === 'number' ? u.regularOverride : null,
     weekendsOff: u.weekendsOff === true,
     jobRole: Array.isArray(jobs) ? jobs.filter((v): v is string => typeof v === 'string') : [] };

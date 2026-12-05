@@ -47,6 +47,7 @@ test('Executive migration is dry-run safe, atomic and idempotent with private sa
 
 test('simultaneous Executive vacation approvals retain one available Executive', async () => {
   await db.collection('leave_settings').doc('global').set({ autoApprove: true });
+  for (const id of ['usr_maria', 'usr_emmanuelle']) await db.collection('users').doc(id).update({ vacationOverride: 2, vacationOverrideAt: new Date().toISOString() });
   const results = await Promise.all(['usr_maria', 'usr_emmanuelle'].map(async userId => {
     const result = { status: 200 };
     await leave({ method: 'POST', userId, body: { action: 'create', data: { userId, date: '2026-11-27', leaveType: 'paid_vacation' } } }, {

@@ -100,3 +100,18 @@ test('work schedules are sanitized and all policies/history/mutations are server
   await assertFails(getDoc(doc(db('viewer'), 'work_arrangements', 'private')));
   await assertFails(setDoc(doc(db('staff'), 'notifications', 'push-forgery'), { userId: 'manager', pushPending: true, entityType: 'work_arrangement' }));
 });
+
+test('staff and spectators can read the team calendar while personal records stay restricted', async () => {
+  for (const id of ['staff', 'viewer']) {
+    for (const name of ['team_leave', 'attendance_presence']) {
+      await assertSucceeds(getDocs(collection(db(id), name)));
+      await assertFails(setDoc(doc(db(id), name, 'other'), { userId: 'other' }));
+    }
+    for (const name of ['leave_requests', 'check_ins', 'push_devices']) await assertFails(getDocs(collection(db(id), name)));
+  }
+  await assertSucceeds(getDoc(doc(db('staff'), 'check_ins', 'own')));
+  await assertSucceeds(getDocs(collection(db('viewer'), 'team_attendance')));
+  await assertSucceeds(getDocs(collection(db('viewer'), 'leave_allowances')));
+  await assertFails(getDocs(collection(db('staff'), 'leave_allowances')));
+  await assertFails(getDocs(collection(db('staff'), 'team_attendance')));
+});

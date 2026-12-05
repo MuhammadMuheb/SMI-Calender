@@ -5,9 +5,10 @@ async function runWorkReminders(db, now = new Date()) {
     db.collection('work_policies').doc('global').get(), loadContext(db), db.collection('users').where('isActive', '==', true).get(), db.collection('check_ins').get(),
   ]);
   // Migration is the explicit activation boundary for the new reminders.
-  if (!policySnap.exists) return;
-  const policy = policySnap.data();
+  const policy = policySnap.data() || d.DEFAULT_POLICY;
   const people = rows(peopleSnap).filter(u => u.role !== 'spectator'), checks = rows(checksSnap);
+  await require('./tasks.cjs').maintainTasks(db, now, context, people, policy);
+  if (!policySnap.exists) return;
   for (const user of people) {
     const userPolicy = rolePolicy(policy, context, user.id);
     const current = d.currentSchedule(user.id, now, context.arrangements, userPolicy, context);

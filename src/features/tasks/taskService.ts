@@ -1,5 +1,5 @@
 import {
-  collection, getDocs, query, where, orderBy, addDoc, doc, updateDoc, writeBatch,
+  collection, getDocs, query, where, orderBy, addDoc, doc, updateDoc,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import type { Task } from '@/features/tasks/TaskContext';
@@ -175,65 +175,6 @@ export async function updateTask(id: string, updates: RawDoc) {
   }
 }
 
-export async function completeGroupTasks(groupId: string, completedBy: string, completedByName: string) {
-  try {
-    // Equality-only queries (no composite index needed); both spellings for older tasks.
-    const [camel, legacy] = await Promise.all([
-      getDocs(query(collection(db, 'tasks'), where('groupId', '==', groupId))),
-      getDocs(query(collection(db, 'tasks'), where('group_id', '==', groupId))),
-    ]);
-    const now = new Date().toISOString();
-    const batch = writeBatch(db);
-    const seen = new Set<string>();
-
-    for (const docSnap of [...camel.docs, ...legacy.docs]) {
-      if (seen.has(docSnap.id) || docSnap.data().status === 'done') continue;
-      seen.add(docSnap.id);
-      batch.update(docSnap.ref, {
-        status: 'done',
-        completedAt: now,
-        completedBy,
-        completedByName,
-        updatedAt: now,
-      });
-    }
-
-    if (seen.size > 0) await batch.commit();
-    return true;
-  } catch (error) {
-    console.error('completeGroupTasks:', error);
-    return false;
-  }
-}
-
-export async function markMissedTasks(beforeDate: string) {
-  try {
-    // Fetch all tasks and filter in memory to avoid composite index requirement
-    const q = query(collection(db, 'tasks'));
-    const snapshot = await getDocs(q);
-    const batch = writeBatch(db);
-    const now = new Date().toISOString();
-    let count = 0;
-
-    snapshot.docs
-      .filter((docSnap) => {
-        const data = docSnap.data();
-        return data.date < beforeDate && ['pending', 'in_progress'].includes(data.status);
-      })
-      .forEach(docSnap => {
-        count++;
-        batch.update(docSnap.ref, {
-          status: 'missed',
-          updatedAt: now,
-        });
-      });
-
-    if (count > 0) await batch.commit();
-  } catch (error) {
-    console.error('markMissedTasks:', error);
-  }
-}
-
 export async function fetchTemplates(): Promise<RawDoc[]> {
   try {
     const q = query(collection(db, 'task_templates'), orderBy('createdAt'));
@@ -394,69 +335,5 @@ export async function insertAttachment(a: RawDoc) {
   } catch (error) {
     console.error('insertAttachment:', error);
     return false;
-  }
-}
-
-export async function generateDailyTasks(
-  date: string,
-  workingUsers: { id: string; name: string; role: string; jobRoles: string[] }[],
-) {
-  try {
-    const templates = await fetchTemplates();
-    const active = templates.filter((t) => t.isActive);
-    const dow = new Date(date + 'T00:00:00').getDay();
-    const dayNames = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-    const dayName = dayNames[dow];
-    const dom = new Date(date + 'T00:00:00').getDate();
-    const existing = await fetchTasksForDate(date);
-    // Existing tasks may use either spelling.
-    const existKeys = new Set(existing.map((t) => `${pick(t, 'templateId', 'template_id')}_${pick(t, 'assignedTo', 'assigned_to')}`));
-    const toInsert: RawDoc[] = [];
-
-    for (const tmpl of active) {
-      let gen = false;
-      if (tmpl.recurrence === 'daily') gen = true;
-      else if (tmpl.recurrence === 'weekdays') gen = dow >= 1 && dow <= 5;
-      else if (tmpl.recurrence === `weekly_${dayName}`) gen = true;
-      else if (tmpl.recurrence === 'monthly' && dom === 1) gen = true;
-      if (!gen) continue;
-
-      const targets = workingUsers.filter(u => !tmpl.assignedRole || u.jobRoles.includes(tmpl.assignedRole));
-      for (const u of targets) {
-        if (existKeys.has(`${tmpl.id}_${u.id}`)) continue;
-        toInsert.push({
-          id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-          templateId: tmpl.id,
-          title: tmpl.title ?? 'Task',
-          description: tmpl.description ?? '',
-          categoryId: tmpl.categoryId ?? '',
-          date,
-          assignedTo: u.id,
-          assignedToName: u.name ?? 'Unknown',
-          assignedBy: 'system',
-          assignedByName: 'Auto-generated',
-          priority: tmpl.priority ?? 'normal',
-          hasChecklist: tmpl.hasChecklist ?? false,
-          checklistItems: tmpl.checklistItems ?? [],
-          status: 'pending',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-      }
-    }
-
-    if (toInsert.length > 0) {
-      const batch = writeBatch(db);
-      for (const task of toInsert) {
-        const docRef = doc(collection(db, 'tasks'));
-        batch.set(docRef, task);
-      }
-      await batch.commit();
-    }
-
-    return toInsert.length;
-  } catch (error) {
-    console.error('generateDailyTasks:', error);
-    return 0;
   }
 }

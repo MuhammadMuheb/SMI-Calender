@@ -1,3 +1,4 @@
+const { publishAttendance, dailyBreak } = require('./team-calendar.cjs');
 const { domain, loadContext, rolePolicy, rows, notification } = require('./work-arrangements.cjs');
 function distance(lat1, lng1, lat2, lng2) {
   const rad = n => n * Math.PI / 180;
@@ -22,6 +23,7 @@ async function attendanceAction(db, actor, body, now = new Date()) {
       const managers = await getManagers();
       // Close legacy duplicate sessions together so a user cannot get stuck checked in.
       for (const c of active) {
+        publishAttendance(tx, db, c.id, { ...c, checkOutAt: stamp });
         tx.update(db.collection('check_ins').doc(c.id), { checkOutAt: stamp, updatedAt: stamp });
         tx.create(db.collection('audit_log').doc(), { actorId: actor.id, actorName: actor.displayName, action: 'attendance_check_out', entityType: 'check_in', entityId: c.id, description: actor.displayName + ' checked out', createdAt: stamp });
       }
@@ -75,12 +77,17 @@ async function attendanceAction(db, actor, body, now = new Date()) {
     const ref = db.collection('check_ins').doc();
     const record = { userId: actor.id, userName: actor.displayName, userRole: actor.role,
       locationId, locationName, checkInAt: stamp, checkOutAt: null, isWfh: workType === 'wfh', workType,
+      dailyBreakMinutes: dailyBreak(context, actor.id),
       scheduledWorkType: current.mode, arrangementId: workType === current.mode ? current.arrangementId : null, workDate: current.date, timezone: current.timezone,
       scheduledStart: current.start, scheduledEnd: current.end, graceMinutes: p.graceMinutes,
       checkInLat: validation !== 'none' && validCoordinates ? lat : null, checkInLng: validation !== 'none' && validCoordinates ? lng : null,
       createdAt: stamp, updatedAt: stamp };
-    if (action === 'switch-mode') for (const c of active) tx.update(db.collection('check_ins').doc(c.id), { checkOutAt: stamp, updatedAt: stamp, switchedTo: ref.id });
+    if (action === 'switch-mode') for (const c of active) {
+      publishAttendance(tx, db, c.id, { ...c, checkOutAt: stamp });
+      tx.update(db.collection('check_ins').doc(c.id), { checkOutAt: stamp, updatedAt: stamp, switchedTo: ref.id });
+    }
     tx.create(ref, record);
+    publishAttendance(tx, db, ref.id, record);
     tx.set(lock, { updatedAt: stamp });
     tx.create(db.collection('audit_log').doc(), { actorId: actor.id, actorName: actor.displayName, action: 'attendance_' + action.replace('-', '_'), entityType: 'check_in', entityId: ref.id,
       description: actor.displayName + ' checked in: ' + workType, createdAt: stamp });

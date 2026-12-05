@@ -12,8 +12,6 @@ import { getSafeUsers, SAFE_EMPTY_USERS } from '@/utils/safeFallbacks';
 import { validateUsers } from '@/utils/dataValidation';
 import {
   fetchUsers, insertUser, updateUserDb, deleteUserDb,
-  deleteUserRoleAssignments, deleteUserLeaveRequests, deleteUserCheckIns,
-  deleteUserTourAssignments, deleteUserTasks,
   deleteUserWithDataHandling as deleteUserService,
 } from '@/services/firestore/users';
 import {
@@ -180,7 +178,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     await insertAuditLog({ actorId: 'admin', actorName, action: 'user_updated', entityType: 'user', entityId: id, description: `Updated user ${id}` });
   }, []);
 
-  const deleteUser = useCallback(async (id: string, actorName: string) => {
+  const deleteUser = useCallback(async (id: string) => {
     const deletedUser = users.find((u) => u.id === id);
     if (!deletedUser) {
       throw new Error(`User ${id} not found in local state - cannot delete`);
@@ -193,22 +191,6 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       // Update UI immediately (user sees instant feedback)
       setUsers((prev) => getSafeUsers(prev.filter((u) => u.id !== id)));
 
-      // Run cleanup in parallel background (don't await)
-      Promise.all([
-        deleteUserRoleAssignments(id),
-        deleteUserLeaveRequests(id),
-        deleteUserCheckIns(id),
-        deleteUserTourAssignments(id),
-        deleteUserTasks(id),
-        insertAuditLog({
-          actorId: 'admin',
-          actorName,
-          action: 'user_deleted',
-          entityType: 'user',
-          entityId: id,
-          description: `Deleted user "${deletedUser.displayName}" (${deletedUser.username})`
-        })
-      ]).catch(err => console.warn(`Background cleanup had issues:`, err));
     } catch (err) {
       console.error('Deletion failed:', err);
       throw err;

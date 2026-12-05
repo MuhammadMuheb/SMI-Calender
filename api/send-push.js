@@ -49,6 +49,10 @@ module.exports = async function handler(req, res) {
   try { actor = await requireUser(req); db = services().db; }
   catch (error) { return res.status(error.status || 503).json({ error: 'Sign in required' }); }
 
+  if (['subscribe', 'unsubscribe'].includes(req.body?.action)) {
+    try { await require('../server/push-devices.cjs').bindDevice(db, actor, req.body); return res.status(200).json({ ok: true }); }
+    catch (e) { return res.status(e.status || 500).json({ error: e.status ? e.message : 'Unable to update push subscription' }); }
+  }
   const vapidPublic = process.env.VAPID_PUBLIC_KEY;
   const vapidPrivate = process.env.VAPID_PRIVATE_KEY;
   if (!vapidPublic || !vapidPrivate) return res.status(500).json({ error: 'VAPID keys missing from env' });
@@ -66,49 +70,8 @@ module.exports = async function handler(req, res) {
   try {
     if (!db) return res.status(500).json({ error: 'Firebase not initialized' });
 
-    // Query Firestore for push subscriptions for this user
-    const subsSnapshot = await db.collection('push_subscriptions').doc(userId).get();
-
-    if (!subsSnapshot.exists) {
-      return res.status(200).json({ sent: 0, message: 'No subscriptions found for user' });
-    }
-
-    const subData = subsSnapshot.data();
-    // Handle both single subscription and array of subscriptions
-    const subs = Array.isArray(subData)
-      ? subData
-      : [subData];
-
-    if (!subs || subs.length === 0) {
-      return res.status(200).json({ sent: 0, message: 'No subscriptions' });
-    }
-
-    const payload = JSON.stringify({ title, body: body || '', tag: tag || 'smi' });
-    let sent = 0;
-    const errors = [];
-
-    for (const sub of subs) {
-      try {
-        if (!sub.endpoint || !sub.auth || !sub.p256dh) {
-          errors.push({ subscription: sub.endpoint || 'unknown', msg: 'Missing required subscription fields' });
-          continue;
-        }
-
-        await webpush.sendNotification(
-          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-          payload
-        );
-        sent++;
-      } catch (err) {
-        errors.push({ endpoint: sub.endpoint, status: err.statusCode, msg: err.message });
-        // Remove invalid subscriptions from Firestore
-        if (err.statusCode === 404 || err.statusCode === 410) {
-          await db.collection('push_subscriptions').doc(userId).delete();
-        }
-      }
-    }
-
-    return res.status(200).json({ sent, total: subs.length, errors });
+    const result = await require('../server/push-devices.cjs').deliver(db, webpush, userId, { title, body: body || '', tag: tag || 'smi' });
+    return res.status(200).json(result);
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
