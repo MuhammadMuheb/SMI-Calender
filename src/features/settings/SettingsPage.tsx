@@ -114,7 +114,7 @@ export default function SettingsPage() {
         autoComplete={autoComplete}
         placeholder="••••"
         value={value}
-        onChange={(e) => { set(e.target.value.replace(/\D/g, '').slice(0, 6)); setPinError(''); }}
+        onChange={(e) => { set(e.target.value.replace(/\D/g, '').slice(0, 12)); setPinError(''); }}
         className="h-10"
       />
     </Field>

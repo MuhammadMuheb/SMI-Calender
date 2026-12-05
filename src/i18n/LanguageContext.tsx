@@ -15,15 +15,15 @@ const STORAGE_KEY = 'smi_lang';
 
 export function LanguageProvider({ children, userId }: { children: ReactNode; userId?: string; username?: string }) {
   const [lang, setLangState] = useState<Lang>(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return (stored === 'it' ? 'it' : 'en') as Lang;
+    try { return localStorage.getItem(STORAGE_KEY) === 'it' ? 'it' : 'en'; }
+    catch { return 'en'; }
   });
 
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
 
   const setLang = useCallback((newLang: Lang) => {
     setLangState(newLang);
-    localStorage.setItem(STORAGE_KEY, newLang);
+    try { localStorage.setItem(STORAGE_KEY, newLang); } catch { /* Keep the preference in memory. */ }
     // Profiles use the canonical Firebase Auth UID after migration.
     if (userId) {
       const userRef = doc(db, 'users', userId);

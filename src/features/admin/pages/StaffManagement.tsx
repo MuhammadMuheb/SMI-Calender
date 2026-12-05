@@ -366,9 +366,9 @@ export default function StaffManagement({ onBack }: Props) {
               type={showPin ? 'text' : 'password'}
               inputMode="numeric"
               autoComplete="new-password"
-              placeholder={isEditing ? 'Leave blank to keep the current PIN' : '4–6 digits'}
+              placeholder={isEditing ? 'Leave blank to keep the current PIN' : '4–12 digits'}
               value={formPin}
-              onChange={(e) => { setFormPin(e.target.value.replace(/\D/g, '').slice(0, 6)); setFormError(''); }}
+              onChange={(e) => { setFormPin(e.target.value.replace(/\D/g, '').slice(0, 12)); setFormError(''); }}
               className={cn('h-10 pr-10', formPin && 'tracking-[0.3em]')}
             />
             <Button
@@ -384,7 +384,7 @@ export default function StaffManagement({ onBack }: Props) {
             </Button>
           </div>
           <FieldDescription>
-            {isEditing ? 'Only fill this in to reset their PIN. 4–6 digits.' : 'They use this with their username to sign in.'}
+            {isEditing ? 'Only fill this in to reset their PIN. 4–12 digits.' : 'They use this with their username to sign in.'}
           </FieldDescription>
         </Field>
 

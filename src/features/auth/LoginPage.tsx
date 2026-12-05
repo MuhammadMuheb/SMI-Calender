@@ -67,9 +67,9 @@ export default function LoginPage() {
                   type="password"
                   inputMode="numeric"
                   autoComplete="current-password"
-                  placeholder="4–6 digits"
+                  placeholder="4–12 digits"
                   value={pin}
-                  onChange={(e) => { setPin(e.target.value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+                  onChange={(e) => { setPin(e.target.value.replace(/\D/g, '').slice(0, 12)); setError(''); }}
                   className="h-10 tracking-[0.3em] placeholder:tracking-normal"
                 />
               </Field>

@@ -9,7 +9,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    localStorage.removeItem('smi_session');
+    try { localStorage.removeItem('smi_session'); } catch { /* Storage may be disabled. */ }
     let stopProfile = () => {};
     const stopAuth = onAuthStateChanged(auth, (session) => {
       stopProfile();
