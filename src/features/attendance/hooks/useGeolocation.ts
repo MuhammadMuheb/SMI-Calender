@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { readOfficePosition } from '../officePosition';
 
 export interface PositionFix { latitude: number; longitude: number; accuracy: number | null }
 
@@ -19,17 +20,18 @@ export function useGeolocation() {
   const [fix, setFix] = useState<PositionFix | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  async function requestPosition(maximumAge = 0) {
+  async function requestPosition(atOffice?: (coords: GeolocationCoordinates) => boolean) {
     setFix(null);
     setLoading(true);
     setError('');
     try {
       if (!navigator.geolocation) throw new Error('Geolocation is not supported by your browser.');
       let position;
-      try { position = await readPosition(true, maximumAge); }
-      catch (err) {
+      try {
+        position = atOffice ? await readOfficePosition(navigator.geolocation, atOffice) : await readPosition(true, 0);
+      } catch (err) {
         if ((err as GeolocationPositionError).code === 1) throw err;
-        position = await readPosition(false, maximumAge);
+        position = await readPosition(false, 0);
       }
       const { latitude, longitude, accuracy } = position.coords;
       const result = { latitude, longitude, accuracy: Number.isFinite(accuracy) ? accuracy : null };
@@ -37,7 +39,10 @@ export function useGeolocation() {
       return result;
     } catch (err) {
       const code = (err as GeolocationPositionError).code;
-      const message = code === 1 ? 'Location access denied. Allow location for this site, then try again.'
+      const android = /Android/i.test(navigator.userAgent);
+      const message = code === 1 ? android
+        ? 'Location access denied. Allow location for this calendar in your browser’s site settings. In Android Settings, allow precise location for the browser or calendar app, then return here and try again.'
+        : 'Location access denied. Allow location for this site, then try again.'
         : code === 3 ? 'Location request timed out. Move near a window or turn on Wi-Fi, then try again.'
         : err instanceof Error ? err.message : 'Location unavailable. Move near a window or turn on Wi-Fi, then try again.';
       setError(message);

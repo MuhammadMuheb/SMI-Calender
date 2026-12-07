@@ -67,6 +67,15 @@ export default function CheckInButton() {
   const needsGps = !!status && (chooseWfh ? status.wfhValidation : status.validation) !== 'none';
   const switchAvailable = !!active && !!current && current.mode !== 'off' && (active.workType !== current.mode || active.arrangementId !== current.arrangementId);
   const needsOffice = !chooseWfh && current?.mode === 'on_site';
+  function requestLocation() {
+    if (!needsOffice || status?.validation !== 'office') return geo.requestPosition();
+    return geo.requestPosition(coords => {
+      const place = chooseOffice(offices, selectedLocation, coords);
+      if (place?.latitude == null || place.longitude == null) return false;
+      const distance = getDistanceMeters(coords.latitude, coords.longitude, place.latitude, place.longitude);
+      return isWithinGeofence(distance, place.radius, coords.accuracy);
+    });
+  }
   const blocked = !status || !!error || current?.mode === 'off' || status.enforceHours && !current?.withinHours || needsOffice && !office;
   async function act(action: 'check-in' | 'switch-mode' | 'check-out') {
     setBusy(true);
@@ -74,7 +83,7 @@ export default function CheckInButton() {
     try {
       let data;
       if (action !== 'check-out') {
-        const fix = needsGps ? await geo.requestPosition(30000) : null;
+        const fix = needsGps ? await requestLocation() : null;
         if (needsGps && !fix) return;
         data = { checkInMode: chooseWfh ? 'wfh' : 'scheduled', locationId: needsOffice ? chooseOffice(offices, selectedLocation, fix)?.id : undefined, ...fix };
       }
@@ -118,7 +127,8 @@ export default function CheckInButton() {
       {needsOffice && !office && <p role="status" className="text-sm">No active office is available to your job role. Ask an administrator to check your office assignment.</p>}
       {needsGps && (!needsOffice || office) && <div className="space-y-2"><p className="text-sm text-muted-foreground">{geo.loading ? 'Getting your location…' : geo.fix ? `Location available${geo.fix.accuracy != null ? ` (±${Math.round(geo.fix.accuracy)} m)` : ''}.` : 'Your current location is required for this check-in.'} {needsOffice && distance !== null && office ? `${distance} m from ${office.name}.` : ''}</p>
         {geo.error && <p role="alert" className="text-sm text-destructive">{geo.error}</p>}
-        <Button variant="outline" className="h-11" disabled={busy || geo.loading} onClick={() => { setActionError(''); void geo.requestPosition(); }}><MapPin />{geo.fix ? 'Refresh location' : 'Enable location'}</Button></div>}
+        {needsOffice && geo.fix && office && distance !== null && !isWithinGeofence(distance, office.radius, geo.fix.accuracy) && <p className="text-sm">Your phone places you outside the check-in area. If you are at {office.name}, enable precise location and try again near a window or entrance.</p>}
+        <Button variant="outline" className="h-11" disabled={busy || geo.loading} onClick={() => { setActionError(''); void requestLocation(); }}><MapPin />{geo.fix ? 'Refresh location' : 'Enable location'}</Button></div>}
       <Button className="h-11 w-full sm:w-auto" disabled={busy || blocked || geo.loading} onClick={() => void act(switchAvailable ? 'switch-mode' : 'check-in')}><LogIn />{busy ? geo.loading ? 'Getting location…' : 'Saving…' : switchAvailable ? 'Switch to scheduled mode' : 'Check in'}</Button>
     </>}
     <Button variant="ghost" className="h-11" disabled={busy} onClick={() => void refresh()}><RefreshCw />Refresh status</Button>
