@@ -21,9 +21,15 @@ export interface WorkSlot {
   portion: 'am' | 'pm'; mode: DailyMode | 'off'; reason: string | null; arrangementId: string | null; hybrid: boolean;
   timezone: string; shiftStart: string; shiftEnd: string; splitTime: string; location: string; endedAt: string | null;
 }
+export interface HolidayDate {
+  date: string;
+  isRecurring?: boolean;
+  excludedDates?: string[];
+}
+export function findHoliday<T extends HolidayDate>(holidays: T[], date: string): T | undefined;
 export interface ScheduleContext {
   leaves?: { userId: string; date: string; status: string }[];
-  holidays?: { date: string; isRecurring?: boolean }[];
+  holidays?: HolidayDate[];
   specialDays?: { date: string; appliesToAll: boolean; appliesTo?: string[] }[];
 }
 export const MODES: WorkMode[];

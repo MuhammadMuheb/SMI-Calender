@@ -6,6 +6,7 @@ export interface Holiday {
   name: string;
   date: string; // YYYY-MM-DD
   isRecurring: boolean; // Same date every year?
+  excludedDates?: string[];
   createdAt: string;
 }
 

@@ -17,6 +17,7 @@ export async function fetchHolidays(): Promise<Holiday[]> {
         name: data.name as string,
         date: (data.date as string).split('T')[0],
         isRecurring: data.isRecurring as boolean,
+        excludedDates: data.excludedDates ?? [],
         createdAt: data.createdAt as string,
       };
     });

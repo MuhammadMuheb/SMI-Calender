@@ -83,6 +83,22 @@ test('the office selector and check-in enforce the same active role grants', asy
   assert.equal((await checkIn()).active.locationId, restricted.id);
   await attendanceAction(db, worker, { action: 'check-out' }, now);
 });
+test('office check-in honors a single working-day exception to a recurring holiday', async () => {
+  const date = '2026-12-08';
+  const when = new Date(date + 'T09:00:00Z');
+  const holiday = db.collection('holidays').doc('dec8');
+  const worker = { ...staff, id: 'holiday-worker' };
+  await db.collection('users').doc(worker.id).set(worker);
+  await holiday.set({ date, isRecurring: true });
+  const checkIn = { action: 'check-in', data: { locationId: 'office', latitude: 41.9, longitude: 12.5 } };
+  await assert.rejects(attendanceAction(db, worker, checkIn, when), /Public holiday/);
+  await holiday.update({ excludedDates: [date] });
+  const { active } = await attendanceAction(db, worker, checkIn, when);
+  assert.equal(active.workDate, date);
+  assert.equal(active.workType, 'on_site');
+  await attendanceAction(db, worker, { action: 'check-out' }, when);
+  await assert.rejects(attendanceAction(db, worker, checkIn, new Date('2027-12-08T09:00:00Z')), /Public holiday/);
+});
 test('employees can select WFH for an on-site shift without an arrangement or a missing-check-in reminder', async () => {
   const when = new Date('2026-11-26T09:00:00Z');
   for (const role of ['staff', 'manager', 'super_admin']) {

@@ -149,9 +149,15 @@ function interval(a, date) {
   const end = atLocal(a.portion !== 'am' && a.shiftEnd <= a.shiftStart ? addDays(date, 1) : date, a.portion === 'am' ? a.splitTime : a.shiftEnd, a.timezone).getTime();
   return { start, end };
 }
+export function findHoliday(holidays, date) {
+  return holidays.find(holiday =>
+    !holiday.excludedDates?.includes(date) &&
+    (holiday.date === date || (holiday.isRecurring && holiday.date.slice(5) === date.slice(5)))
+  );
+}
 export function absenceFor(userId, date, context = {}) {
   if ((context.leaves || []).some(l => l.userId === userId && l.date === date && l.status === 'approved')) return 'Approved leave';
-  if ((context.holidays || []).some(h => h.date === date || h.isRecurring && h.date.slice(5) === date.slice(5))) return 'Public holiday';
+  if (findHoliday(context.holidays || [], date)) return 'Public holiday';
   if ((context.specialDays || []).some(d => d.date === date && (d.appliesToAll || d.appliesTo?.includes(userId)))) return 'Special day off';
   if (weekday(date) === 0 && Number(date.slice(8)) <= 7) return 'Monthly Sunday off';
   return null;

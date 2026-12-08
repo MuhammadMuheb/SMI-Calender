@@ -1,5 +1,5 @@
 import { TranslatedText } from '@/i18n/LanguageContext';
-import { isWeekend } from '../../../../shared/work-arrangements.mjs';
+import { findHoliday, isWeekend } from '../../../../shared/work-arrangements.mjs';
 import { useState, useMemo, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { ArrowLeftRight, CalendarCheck, Flag, MapPin, PartyPopper, Plus, Star, Trash } from 'lucide-react';
@@ -98,7 +98,7 @@ export default function DayDetailModal({ date, open, onClose }: DayDetailModalPr
   const approvedOff = dayRequests.filter((r) => r.status === 'approved');
   const weekendOff = isWeekend(day) ? users.filter(u => u.weekendsOff && !approvedOff.some(r => r.userId === u.id)) : [];
   const pending = dayRequests.filter((r) => r.status === 'pending');
-  const holiday = holidays.find((h) => h.date === day);
+  const holiday = findHoliday(holidays, day);
   const special = specialDays.find((s) => s.date === day);
   const amIWorking = !approvedOff.some((r) => r.userId === user.id) && !weekendOff.some(u => u.id === user.id);
   const myRoleIds = roleAssignments.filter((a) => a.userId === user.id).map((a) => a.jobRoleId);

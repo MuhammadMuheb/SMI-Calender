@@ -5,7 +5,7 @@ import type { StaffingRule } from '@/models/staffing';
 import type { StaffRoleAssignment } from '@/models/jobRole';
 import type { Schedule } from '@/models/schedule';
 import { checkStaffingForDate, wouldCauseShortage } from '@/services/staffingService';
-import { isWeekend } from '../../../../shared/work-arrangements.mjs';
+import { findHoliday, isWeekend } from '../../../../shared/work-arrangements.mjs';
 
 /**
  * STATUS: SERVICE PLACEHOLDER
@@ -43,7 +43,7 @@ export function buildMonthSummaries(
     const pendingRequests = dayRequests.filter((r) => r.status === 'pending').length;
     const approvedOnDate = dayRequests.filter((r) => r.status === 'approved');
 
-    const isHoliday = holidays.some((h) => h.date === dateStr);
+    const isHoliday = !!findHoliday(holidays, dateStr);
     const isSpecialDay = specialDays.some((s) => s.date === dateStr);
 
     // Get scheduled guides for this date

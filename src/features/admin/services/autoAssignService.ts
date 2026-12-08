@@ -2,6 +2,7 @@ import type { LeaveRequest } from '@/models/leave';
 import type { StaffUser } from '@/models/user';
 import type { StaffingRule } from '@/models/staffing';
 import type { StaffRoleAssignment } from '@/models/jobRole';
+import { findHoliday } from '../../../../shared/work-arrangements.mjs';
 import type { Holiday, SpecialDay } from '@/models/holiday';
 import { checkStaffingForDate, wouldCauseShortage, getUserJobRoleIds, scopeStatusesToRoles } from '@/services/staffingService';
 import { formatDateLocal } from '@/utils/dateUtils';
@@ -65,7 +66,6 @@ export function runAutoAssignment(
     current.setDate(current.getDate() + 1);
   }
 
-  const holidaySet = new Set(holidays.map((h) => h.date));
   const specialSet = new Set(specialDays.map((s) => s.date));
 
   const simulatedRequests = [...requests];
@@ -113,7 +113,7 @@ export function runAutoAssignment(
 
   // Step 3: Build eligible dates.
   const eligibleDates = allDates.filter((d) =>
-    !holidaySet.has(d) && !specialSet.has(d) && d !== firstSunday
+    !findHoliday(holidays, d) && !specialSet.has(d) && d !== firstSunday
   );
 
   // Step 4: Round-robin assignment up to each person's quota.

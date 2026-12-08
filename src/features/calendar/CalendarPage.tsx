@@ -1,5 +1,5 @@
 import { TranslatedText } from '@/i18n/LanguageContext';
-import { weekendDates, isWeekend } from '../../../shared/work-arrangements.mjs';
+import { findHoliday, weekendDates, isWeekend } from '../../../shared/work-arrangements.mjs';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { localDayRange } from '@/features/attendance/services/checkInsService';
@@ -43,6 +43,7 @@ import { useWorkArrangements } from '@/features/work-arrangements/WorkArrangemen
 import { TeamWorkSchedule } from '@/features/work-arrangements/TeamWorkSchedule';
 import { WorkSelect } from '@/features/work-arrangements/WorkFields';
 import { MODE_LABELS, WorkModeBadge } from '@/features/work-arrangements/WorkModeBadge';
+import type { Holiday } from '@/models/holiday';
 import type { DailyMode } from '../../../shared/work-arrangements.mjs';
 
 /** Stable order for leave markers inside a cell. */
@@ -152,7 +153,6 @@ export default function CalendarPage() {
     return map;
   }, [requests, year, month, grid, staffingRules, roleAssignments, jobRoles]);
 
-  const holidayNames = useMemo(() => new Map(holidays.map((h) => [h.date, h.name])), [holidays]);
   const specialDayNames = useMemo(() => new Map(specialDays.map((s) => [s.date, s.name])), [specialDays]);
 
   const handlePrev = () => { const p = getPrevMonth(year, month); setYear(p.year); setMonth(p.month); };
@@ -230,7 +230,7 @@ export default function CalendarPage() {
                     hasScheduledGuides={tile.isCurrentMonth && (summary?.scheduledGuidesCount ?? 0) > 0}
                     staffingLevel={tile.isCurrentMonth ? (staffingMap.get(tile.dateStr) || null) : null}
                     isSelected={tile.dateStr === previewDate}
-                    holidayName={holidayNames.get(tile.dateStr)}
+                    holidayName={findHoliday(holidays, tile.dateStr)?.name}
                     specialDayName={specialDayNames.get(tile.dateStr)}
                     isFirstSunday={tile.isCurrentMonth && tile.day <= 7 && isSunday(tile.dateStr)}
                     onClick={() => {
@@ -352,7 +352,7 @@ function DayPreviewPanel({
 }: {
   date: string;
   requests: LeaveRequest[];
-  holidays: { date: string; name: string }[];
+  holidays: Holiday[];
   specialDays: { date: string; name: string }[];
   tourAssignments: TourAssignment[];
   users: StaffUser[];
@@ -365,7 +365,7 @@ function DayPreviewPanel({
   const approved = dayRequests.filter((r) => r.status === 'approved');
   const weekendOff = isWeekend(date) ? users.filter(u => u.weekendsOff && !approved.some(r => r.userId === u.id)) : [];
   const pending = dayRequests.filter((r) => r.status === 'pending');
-  const holiday = holidays.find((h) => h.date === date);
+  const holiday = findHoliday(holidays, date);
   const special = specialDays.find((s) => s.date === date);
   const dayTours = tourAssignments.filter((t) => t.date === date);
 

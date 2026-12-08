@@ -51,6 +51,16 @@ test('leave, recurring holidays, monthly Sunday and non-working days override ar
   assert.throws(() => d.validateSchedule(arrangement({ startDate: '2026-11-26' }), [], d.DEFAULT_POLICY, context), /time off/);
   assert.equal(d.resolveDay('a', '2026-11-28', [a], { ...d.DEFAULT_POLICY, workingDays: [1, 2, 3, 4, 5] })[0].mode, 'off');
 });
+test('a holiday exception restores only the specified workday and respects individual leave', () => {
+  const date = '2026-12-08';
+  const holidays = [{ date, isRecurring: true, excludedDates: [date] }];
+  const context = { holidays, leaves: [{ userId: 'b', date, status: 'approved' }] };
+  const now = new Date('2026-12-08T09:00:00Z');
+  assert.equal(d.currentSchedule('a', now, [], d.DEFAULT_POLICY, context).mode, 'on_site');
+  assert.equal(d.currentSchedule('b', now, [], d.DEFAULT_POLICY, context).reason, 'Approved leave');
+  assert.equal(d.absenceFor('a', '2027-12-08', context), 'Public holiday');
+  assert.equal(d.findHoliday([{ date }], '2027-12-08'), undefined);
+});
 test('revocation preserves historical days but removes the active approval immediately', () => {
   const a = { ...arrangement({ kind: 'permanent' }), status: 'revoked', endedAt: '2026-11-26T10:00:00Z' };
   assert.equal(d.resolveDay('a', '2026-11-25', [a])[0].mode, 'wfh');
