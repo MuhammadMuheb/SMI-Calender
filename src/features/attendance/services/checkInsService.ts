@@ -22,6 +22,7 @@ export interface CheckInData {
   dailyBreakMinutes?: number;
   workDate?: string;
   timezone?: string;
+  scheduledWorkType?: string;
   scheduledStart?: string;
   scheduledEnd?: string;
   arrangementId?: string | null;

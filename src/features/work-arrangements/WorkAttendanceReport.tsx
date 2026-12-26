@@ -37,7 +37,7 @@ export function WorkAttendanceReport() {
       const hours = own.reduce((sum, c) => sum + (c.checkOutAt ? Math.max(0, Date.parse(c.checkOutAt) - Date.parse(c.checkInAt)) / 3600000 : 0), 0);
       const expected = [...new Set(slots.map(s => MODE_LABELS[s.mode]))].join(' / ');
       const actual = [...new Set(own.map(c => MODE_LABELS[c.workType as DailyMode] || c.workType))].join(' / ');
-      const late = own.some(c => c.scheduledStart && Date.parse(c.checkInAt) > Date.parse(c.scheduledStart) + (c.graceMinutes ?? 15) * 60000);
+      const late = own.some(c => c.scheduledWorkType !== 'off' && c.scheduledStart && Date.parse(c.checkInAt) > Date.parse(c.scheduledStart) + (c.graceMinutes ?? 15) * 60000);
       result.push({ key: user.id + date, date, name: user.displayName, department: departments[user.id] || 'Unassigned', expected, actual: actual || '—', hours: hours.toFixed(1),
         status: own.some(c => !c.checkOutAt) ? 'Open check-in' : own.some(c => c.autoCheckedOut) ? 'Auto checked out' : late ? 'Late arrival' : own.length ? 'Recorded' : slots.every(s => s.mode === 'off') ? 'Time off' : date < today ? 'Missed check-in' : 'Not checked in yet' });
     }

@@ -59,7 +59,7 @@ async function runAttendance(db, now = new Date()) {
     } else if (!c.checkOutAt && now >= shift.end) {
       await notifyOnce('checkout_' + snap.id, c.userId, 'Remember to check out', 'Your scheduled shift has ended. Please check out when you finish.', snap.id);
     }
-    if (localParts(new Date(c.checkInAt)).date === localParts(now).date && Date.parse(c.checkInAt) > shift.start.getTime() + (c.graceMinutes ?? 15) * 60000) {
+    if (c.scheduledWorkType !== 'off' && localParts(new Date(c.checkInAt)).date === localParts(now).date && Date.parse(c.checkInAt) > shift.start.getTime() + (c.graceMinutes ?? 15) * 60000) {
       for (const manager of managers) await notifyOnce('late_' + snap.id + '_' + manager.id, manager.id, 'Late arrival', (c.userName || c.userId) + ' checked in after the shift grace period.', snap.id);
     }
   }

@@ -38,7 +38,13 @@ async function attendanceAction(db, actor, body, now = new Date()) {
     ]);
     const policy = rolePolicy(policySnapshot.data() || d.DEFAULT_POLICY, context, actor.id);
     const p = d.effectivePolicy(policy, actor.id);
-    const current = d.currentSchedule(actor.id, now, rows(arrangements), policy, context);
+    // The holiday still applies to the calendar and reminders. Only attendance
+    // uses these additional date exceptions, including when resolving an overnight shift.
+    const attendanceHolidays = context.holidays.map(h => Array.isArray(h.checkInDates)
+      ? { ...h, excludedDates: [...(h.excludedDates || []), ...h.checkInDates] }
+      : h);
+    const current = d.currentSchedule(actor.id, now, rows(arrangements), policy, { ...context, holidays: attendanceHolidays });
+    const holiday = current.mode !== 'off' && d.findHoliday(context.holidays, current.date);
     const workType = action === 'check-in' && data.checkInMode === 'wfh' ? 'wfh' : current.mode;
     const validation = p.locationValidation[workType] || 'none';
     const roleIds = context.assignments.map(a => a.jobRoleId);
@@ -51,7 +57,8 @@ async function attendanceAction(db, actor, body, now = new Date()) {
       radius: place.radius_meters ?? place.radiusMeters ?? place.radius ?? 100 })) : [];
     if (action === 'status') {
       const { location, ...publicCurrent } = current;
-      return { active: active[0] || null, current: publicCurrent, validation, wfhValidation: p.locationValidation.wfh, enforceHours: p.enforceHours, offices };
+      return { active: active[0] || null, current: publicCurrent, optionalHoliday: holiday ? holiday.name || 'Public holiday' : null,
+        validation, wfhValidation: p.locationValidation.wfh, enforceHours: p.enforceHours, offices };
     }
     if (action === 'check-in' && active.length) d.fail('You are already checked in', 409);
     if (action === 'switch-mode' && !active.length) d.fail('Check in first', 409);
@@ -78,7 +85,7 @@ async function attendanceAction(db, actor, body, now = new Date()) {
     const record = { userId: actor.id, userName: actor.displayName, userRole: actor.role,
       locationId, locationName, checkInAt: stamp, checkOutAt: null, isWfh: workType === 'wfh', workType,
       dailyBreakMinutes: dailyBreak(context, actor.id),
-      scheduledWorkType: current.mode, arrangementId: workType === current.mode ? current.arrangementId : null, workDate: current.date, timezone: current.timezone,
+      scheduledWorkType: holiday ? 'off' : current.mode, arrangementId: workType === current.mode ? current.arrangementId : null, workDate: current.date, timezone: current.timezone,
       scheduledStart: current.start, scheduledEnd: current.end, graceMinutes: p.graceMinutes,
       checkInLat: validation !== 'none' && validCoordinates ? lat : null, checkInLng: validation !== 'none' && validCoordinates ? lng : null,
       createdAt: stamp, updatedAt: stamp };

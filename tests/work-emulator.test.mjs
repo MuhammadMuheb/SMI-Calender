@@ -4,6 +4,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { mutate, read } from '../server/work-arrangements.cjs';
 import { attendanceAction } from '../server/work-attendance.cjs';
+import { runAttendance } from '../server/attendance.cjs';
 import { runWorkReminders } from '../server/work-reminders.cjs';
 import { DEFAULT_POLICY } from '../shared/work-arrangements.mjs';
 import { execFileSync } from 'node:child_process';
@@ -98,6 +99,39 @@ test('office check-in honors a single working-day exception to a recurring holid
   assert.equal(active.workType, 'on_site');
   await attendanceAction(db, worker, { action: 'check-out' }, when);
   await assert.rejects(attendanceAction(db, worker, checkIn, new Date('2027-12-08T09:00:00Z')), /Public holiday/);
+});
+test('a holiday can allow optional attendance on one date while keeping other days off and attendance checks', async () => {
+  const date = '2026-12-26';
+  const when = new Date(date + 'T10:00:00Z');
+  const worker = { ...staff, id: 'optional-holiday' };
+  await db.collection('users').doc(worker.id).set(worker);
+  await db.collection('holidays').doc('dec26').set({ name: 'St. Stephen’s Day', date, isRecurring: true, checkInDates: [date] });
+  const status = await attendanceAction(db, worker, { action: 'status' }, when);
+  assert.equal(status.optionalHoliday, 'St. Stephen’s Day');
+  assert.equal(status.current.mode, 'on_site');
+  const office = { action: 'check-in', data: { locationId: 'office', latitude: 41.9, longitude: 12.5 } };
+  const wfh = { action: 'check-in', data: { checkInMode: 'wfh' } };
+  await assert.rejects(attendanceAction(db, worker, { ...office, data: { ...office.data, latitude: 0 } }, when), /outside/);
+  for (const [action, mode] of [[office, 'on_site'], [wfh, 'wfh']]) {
+    const { active } = await attendanceAction(db, worker, action, when);
+    assert.equal(active.workType, mode);
+    assert.equal(active.scheduledWorkType, 'off');
+    assert.equal((await db.doc('team_attendance/' + active.id).get()).get('scheduledWorkType'), 'off');
+    await attendanceAction(db, worker, { action: 'check-out' }, when);
+  }
+  await runAttendance(db, when);
+  const notifications = (await db.collection('notifications').get()).docs;
+  assert(!notifications.some(n => n.id.startsWith('work_missing_') && n.id.includes(date)));
+  const sessions = await db.collection('check_ins').where('userId', '==', worker.id).get();
+  assert(!sessions.docs.some(c => notifications.some(n => n.id.startsWith('late_' + c.id + '_'))));
+  await assert.rejects(attendanceAction(db, worker, wfh, new Date('2027-12-26T10:00:00Z')), /Public holiday/);
+  await db.collection('leave_requests').doc('holiday-leave').set({ userId: worker.id, date, status: 'approved' });
+  await assert.rejects(attendanceAction(db, worker, wfh, when), /Approved leave/);
+  await db.collection('jobRoles').doc('holiday-exec').set({ name: 'Executive', leavePolicy: 'executive' });
+  await db.collection('role_assignments').doc('holiday-exec').set({ userId: admin.id, jobRoleId: 'holiday-exec' });
+  await assert.rejects(attendanceAction(db, admin, office, when), /Non-working day/);
+  await db.collection('role_assignments').doc('holiday-exec').delete();
+  await db.collection('users').doc(worker.id).update({ isActive: false });
 });
 test('employees can select WFH for an on-site shift without an arrangement or a missing-check-in reminder', async () => {
   const when = new Date('2026-11-26T09:00:00Z');

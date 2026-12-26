@@ -14,7 +14,7 @@ function publishLeave(tx, db, id, leave) {
 }
 function attendanceViews(record) {
   const presence = { userId: record.userId, checkInAt: record.checkInAt, isWfh: !!record.isWfh, workType: record.workType || (record.isWfh ? 'wfh' : 'on_site') };
-  const fields = ['userId', 'userName', 'checkInAt', 'checkOutAt', 'isWfh', 'workType', 'workDate', 'timezone', 'autoCheckedOut', 'dailyBreakMinutes', 'locationName', 'locationId', 'scheduledStart', 'scheduledEnd', 'graceMinutes'];
+  const fields = ['userId', 'userName', 'checkInAt', 'checkOutAt', 'isWfh', 'workType', 'workDate', 'timezone', 'autoCheckedOut', 'dailyBreakMinutes', 'locationName', 'locationId', 'scheduledWorkType', 'scheduledStart', 'scheduledEnd', 'graceMinutes'];
   const report = Object.fromEntries(fields.filter(k => record[k] !== undefined).map(k => [k, record[k]]));
   return { presence, report };
 }

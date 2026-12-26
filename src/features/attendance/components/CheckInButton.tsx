@@ -14,6 +14,7 @@ import type { CheckInData } from '../services/checkInsService';
 interface Office { id: string; name: string; latitude: number | null; longitude: number | null; radius: number }
 interface Status {
   active: CheckInData | null;
+  optionalHoliday?: string | null;
   current: WorkSlot & { date: string; withinHours: boolean; start: string; end: string };
   validation: string; wfhValidation: string; enforceHours: boolean; offices: Office[];
 }
@@ -107,7 +108,8 @@ export default function CheckInButton() {
     {!status && !error && <p role="status">Loading your approved schedule…</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
-    {current && <><div className="flex flex-wrap items-center gap-2"><span className="text-sm">Scheduled</span><WorkModeBadge mode={current.mode} /><span className="text-sm text-muted-foreground">{current.shiftStart}–{current.shiftEnd} · {current.timezone}</span></div>
+    {current && <>{status?.optionalHoliday && <p className="text-sm">{status.optionalHoliday} · Check-in is optional today.</p>}
+      <div className="flex flex-wrap items-center gap-2"><span className="text-sm">{status?.optionalHoliday ? 'Work mode' : 'Scheduled'}</span><WorkModeBadge mode={current.mode} /><span className="text-sm text-muted-foreground">{current.shiftStart}–{current.shiftEnd} · {current.timezone}</span></div>
       {current.mode === 'off' && <p className="text-sm">{current.reason}</p>}
       {status?.enforceHours && !current.withinHours && <p className="text-sm">Check-in opens during your approved working hours and early arrival allowance.</p>}
     </>}
